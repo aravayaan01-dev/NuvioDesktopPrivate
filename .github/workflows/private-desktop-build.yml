@@ -66,7 +66,7 @@ jobs:
   windows:
     name: Build Windows x64 MSI
     needs: metadata
-    if: inputs.target == 'all' || inputs.target == 'windows'
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'windows'
     runs-on: windows-2022
     env:
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 }}
@@ -168,7 +168,7 @@ jobs:
   macos_arm64:
     name: Build macOS Apple Silicon (arm64) DMG
     needs: metadata
-    if: inputs.target == 'all' || inputs.target == 'macos-arm64'
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'macos-arm64'
     runs-on: macos-15
     env:
       MACOS_ARCH: arm64
