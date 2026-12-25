@@ -26,7 +26,7 @@ permissions:
 
 concurrency:
   group: private-desktop-build-${{ github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   WEBVIEW2_VERSION: "1.0.4078.44"
@@ -243,7 +243,7 @@ jobs:
   publish_release:
     name: Publish private GitHub Release
     needs: [metadata, windows, macos_arm64]
-    if: always() && inputs.publish_release == true && (needs.windows.result == 'success' || needs.macos_arm64.result == 'success')
+    if: always() && (github.event_name == 'push' || inputs.publish_release == true) && (needs.windows.result == 'success' || needs.macos_arm64.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Download built installers
