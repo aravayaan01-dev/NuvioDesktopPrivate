@@ -1,6 +1,9 @@
 name: Build Private Nuvio Desktop (Windows + macOS arm64)
 
 on:
+  push:
+    branches:
+      - Dev
   workflow_dispatch:
     inputs:
       target:
