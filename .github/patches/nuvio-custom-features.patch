@@ -1,0 +1,1959 @@
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.android.kt
+new file mode 100644
+index 000000000..4c9392a79
+--- /dev/null
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.android.kt
+@@ -0,0 +1,15 @@
++package com.nuvio.app.features.settings
++
++internal actual object SeekPreviewSettingsPlatform {
++    actual val isSupported: Boolean = false
++}
++
++internal actual object SeekPreviewSettingsStorage {
++    actual fun loadEnabled(): Boolean? = false
++
++    actual fun saveEnabled(enabled: Boolean) = Unit
++
++    actual fun loadSeekrApiKey(): String? = null
++
++    actual fun saveSeekrApiKey(apiKey: String) = Unit
++}
+diff --git a/composeApp/src/commonMain/composeResources/values/strings.xml b/composeApp/src/commonMain/composeResources/values/strings.xml
+index 70d606809..6c340a93e 100644
+--- a/composeApp/src/commonMain/composeResources/values/strings.xml
++++ b/composeApp/src/commonMain/composeResources/values/strings.xml
+@@ -2802,4 +2802,9 @@
+     </plurals>
+     <string name="player_android_libmpv_output_gpu_next_desc">Modern libmpv renderer with higher quality processing.</string>
+     <string name="player_android_libmpv_output_gpu_desc">Compatibility renderer for devices that have issues with GPU next.</string>
++    <string name="settings_playback_seek_previews_title">Seek preview thumbnails</string>
++    <string name="settings_playback_seek_previews_description">Use Seekr when available, or generate thumbnails locally while scrubbing</string>
++    <string name="settings_playback_seek_previews_enable">Enable seek previews</string>
++    <string name="settings_playback_seek_previews_seekr_key">Seekr API key (optional)</string>
++    <string name="settings_playback_seek_previews_help">Uses Seekr.tv sprite sheets when a key is entered and the title is available. Otherwise thumbnails are generated locally from the stream.</string>
+ </resources>
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerEngine.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerEngine.kt
+index 8f76c5acd..74d588636 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerEngine.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerEngine.kt
+@@ -127,6 +127,12 @@ data class PlayerControlInfoSection(
+ )
+ 
+ data class PlayerControlsState(
++    val videoId: String = "",
++    val imdbId: String = "",
++    val tmdbId: Int? = null,
++    val isSeries: Boolean = false,
++    val seasonNumber: Int? = null,
++    val episodeNumber: Int? = null,
+     val title: String = "",
+     val episodeText: String = "",
+     val streamTitle: String = "",
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeUi.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeUi.kt
+index b5de2f2d8..9106750a7 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeUi.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/player/PlayerScreenRuntimeUi.kt
+@@ -320,7 +320,30 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
+             title = chapter.title ?: stringResource(Res.string.compose_player_chapter_number, index + 1),
+         )
+     }
++    val rawContentId = parentMetaId.ifBlank { metaUiState.meta?.id.orEmpty() }.ifBlank { activeVideoId.orEmpty() }
++    val cleanContentId = rawContentId
++        .removePrefix("tmdb:")
++        .removePrefix("movie:")
++        .removePrefix("series:")
++        .substringBefore(':')
++        .substringBefore('/')
++        .trim()
++    val resolvedImdbId = cleanContentId.takeIf { it.startsWith("tt") }
++        ?: activeSubmitIntroImdbId()
++        ?: ""
++    val resolvedTmdbId = cleanContentId.toIntOrNull()
++        ?: metaUiState.meta?.id?.removePrefix("tmdb:")?.toIntOrNull()
++        ?: parentMetaId.removePrefix("tmdb:").toIntOrNull()
++    val isSeriesContent = (contentType ?: parentMetaType)?.lowercase() in setOf("series", "tv", "show") || isSeries
++    val effectiveSeason = activeSeasonNumber ?: seasonNumber
++    val effectiveEpisode = activeEpisodeNumber ?: episodeNumber
+     val playerControlsState = PlayerControlsState(
++        videoId = activeVideoId.orEmpty(),
++        imdbId = resolvedImdbId,
++        tmdbId = resolvedTmdbId,
++        isSeries = isSeriesContent,
++        seasonNumber = effectiveSeason,
++        episodeNumber = effectiveEpisode,
+         chapters = controlChapters,
+         chapterTitleEnabled = playerSettingsUiState.chapterTitleEnabled,
+         chaptersLabel = stringResource(Res.string.compose_player_chapters),
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlaybackSettingsPage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlaybackSettingsPage.kt
+index 52c7d3633..3a8945a0b 100644
+--- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlaybackSettingsPage.kt
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/PlaybackSettingsPage.kt
+@@ -2,11 +2,16 @@ package com.nuvio.app.features.settings
+ 
+ import androidx.compose.foundation.lazy.LazyListScope
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.nuvio.app.features.p2p.P2pSettingsRepository
+ import com.nuvio.app.features.player.PlayerSettingsRepository
+ import com.nuvio.app.isIos
++import nuvio.composeapp.generated.resources.Res
++import nuvio.composeapp.generated.resources.settings_playback_seek_previews_description
++import nuvio.composeapp.generated.resources.settings_playback_seek_previews_title
+ import org.jetbrains.compose.resources.stringResource
+ 
+ internal fun LazyListScope.playbackSettingsContent(
+@@ -22,6 +27,13 @@ internal fun LazyListScope.playbackSettingsContent(
+         when (page) {
+             SettingsPage.Playback -> {
+                 val sections = visiblePlaybackSections(isIos, settings.androidPlaybackEngine, P2pSettingsRepository.isVisible)
++                var showSeekPreviewDialog by remember { mutableStateOf(false) }
++                if (SeekPreviewSettingsPlatform.isSupported) {
++                    remember {
++                        SeekPreviewRepository.ensureLoaded()
++                        true
++                    }
++                }
+                 SettingsGroup(isTablet = isTablet) {
+                     sections.forEachIndexed { index, section ->
+                         if (index > 0) SettingsGroupDivider(isTablet = isTablet)
+@@ -32,6 +44,20 @@ internal fun LazyListScope.playbackSettingsContent(
+                             onClick = { onPageChange(section.page) },
+                         )
+                     }
++                    if (SeekPreviewSettingsPlatform.isSupported) {
++                        SettingsGroupDivider(isTablet = isTablet)
++                        SettingsNavigationRow(
++                            title = stringResource(Res.string.settings_playback_seek_previews_title),
++                            description = stringResource(Res.string.settings_playback_seek_previews_description),
++                            isTablet = isTablet,
++                            onClick = { showSeekPreviewDialog = true },
++                        )
++                    }
++                }
++                if (showSeekPreviewDialog) {
++                    SeekPreviewSettingsDialog(
++                        onDismiss = { showSeekPreviewDialog = false },
++                    )
+                 }
+             }
+             SettingsPage.PlaybackPlayer -> PlaybackPlayerSettings(isTablet, settings)
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewRepository.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewRepository.kt
+new file mode 100644
+index 000000000..a88a1d200
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewRepository.kt
+@@ -0,0 +1,45 @@
++package com.nuvio.app.features.settings
++
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++
++internal object SeekPreviewRepository {
++    private val _enabled = MutableStateFlow(true)
++    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
++
++    private val _seekrApiKey = MutableStateFlow("")
++    val seekrApiKey: StateFlow<String> = _seekrApiKey.asStateFlow()
++
++    private var loaded = false
++
++    fun ensureLoaded() {
++        if (loaded) return
++        loaded = true
++        runCatching {
++            _enabled.value = SeekPreviewSettingsStorage.loadEnabled() ?: true
++            _seekrApiKey.value = SeekPreviewSettingsStorage.loadSeekrApiKey().orEmpty().trim()
++        }
++    }
++
++    fun isEnabled(): Boolean {
++        ensureLoaded()
++        return _enabled.value
++    }
++
++    fun getSeekrKey(): String {
++        ensureLoaded()
++        return _seekrApiKey.value
++    }
++
++    fun save(enabled: Boolean, seekrKey: String) {
++        val cleanKey = seekrKey.trim()
++        loaded = true
++        runCatching {
++            SeekPreviewSettingsStorage.saveEnabled(enabled)
++            SeekPreviewSettingsStorage.saveSeekrApiKey(cleanKey)
++        }
++        _enabled.value = enabled
++        _seekrApiKey.value = cleanKey
++    }
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsDialog.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsDialog.kt
+new file mode 100644
+index 000000000..2e3dd97e5
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsDialog.kt
+@@ -0,0 +1,100 @@
++package com.nuvio.app.features.settings
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Switch
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import nuvio.composeapp.generated.resources.Res
++import nuvio.composeapp.generated.resources.action_cancel
++import nuvio.composeapp.generated.resources.action_save
++import nuvio.composeapp.generated.resources.settings_playback_seek_previews_enable
++import nuvio.composeapp.generated.resources.settings_playback_seek_previews_help
++import nuvio.composeapp.generated.resources.settings_playback_seek_previews_seekr_key
++import nuvio.composeapp.generated.resources.settings_playback_seek_previews_title
++import org.jetbrains.compose.resources.stringResource
++
++@Composable
++internal fun SeekPreviewSettingsDialog(
++    onDismiss: () -> Unit,
++) {
++    val currentEnabled by SeekPreviewRepository.enabled.collectAsStateWithLifecycle()
++    val currentKey by SeekPreviewRepository.seekrApiKey.collectAsStateWithLifecycle()
++
++    var enabledDraft by remember(currentEnabled) { mutableStateOf(currentEnabled) }
++    var seekrKeyDraft by remember(currentKey) { mutableStateOf(currentKey) }
++
++    AlertDialog(
++        onDismissRequest = onDismiss,
++        title = {
++            Text(text = stringResource(Res.string.settings_playback_seek_previews_title))
++        },
++        text = {
++            Column(
++                modifier = Modifier.fillMaxWidth(),
++                verticalArrangement = Arrangement.spacedBy(12.dp),
++            ) {
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.SpaceBetween,
++                    verticalAlignment = Alignment.CenterVertically,
++                ) {
++                    Text(
++                        text = stringResource(Res.string.settings_playback_seek_previews_enable),
++                        style = MaterialTheme.typography.bodyMedium,
++                        modifier = Modifier.weight(1f),
++                    )
++                    Switch(
++                        checked = enabledDraft,
++                        onCheckedChange = { enabledDraft = it },
++                    )
++                }
++
++                SettingsSecretTextField(
++                    value = seekrKeyDraft,
++                    onValueChange = { seekrKeyDraft = it },
++                    label = stringResource(Res.string.settings_playback_seek_previews_seekr_key),
++                    modifier = Modifier.fillMaxWidth(),
++                    enabled = enabledDraft,
++                )
++
++                Spacer(modifier = Modifier.height(2.dp))
++                Text(
++                    text = stringResource(Res.string.settings_playback_seek_previews_help),
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                )
++            }
++        },
++        confirmButton = {
++            TextButton(
++                onClick = {
++                    SeekPreviewRepository.save(enabled = enabledDraft, seekrKey = seekrKeyDraft)
++                    onDismiss()
++                },
++            ) {
++                Text(text = stringResource(Res.string.action_save))
++            }
++        },
++        dismissButton = {
++            TextButton(onClick = onDismiss) {
++                Text(text = stringResource(Res.string.action_cancel))
++            }
++        },
++    )
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.kt
+new file mode 100644
+index 000000000..381866a3c
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.kt
+@@ -0,0 +1,12 @@
++package com.nuvio.app.features.settings
++
++internal expect object SeekPreviewSettingsPlatform {
++    val isSupported: Boolean
++}
++
++internal expect object SeekPreviewSettingsStorage {
++    fun loadEnabled(): Boolean?
++    fun saveEnabled(enabled: Boolean)
++    fun loadSeekrApiKey(): String?
++    fun saveSeekrApiKey(apiKey: String)
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/LocalSeekThumbnailGenerator.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/LocalSeekThumbnailGenerator.kt
+new file mode 100644
+index 000000000..9c7f99183
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/LocalSeekThumbnailGenerator.kt
+@@ -0,0 +1,586 @@
++package com.nuvio.app.features.player.desktop
++
++import co.touchlab.kermit.Logger
++import com.sun.jna.Library
++import com.sun.jna.Memory
++import com.sun.jna.Native
++import com.sun.jna.Pointer
++import com.sun.jna.Structure
++import com.sun.jna.ptr.PointerByReference
++import com.sun.net.httpserver.HttpExchange
++import com.sun.net.httpserver.HttpServer
++import java.awt.image.BufferedImage
++import java.io.ByteArrayOutputStream
++import java.io.File
++import java.net.InetAddress
++import java.net.InetSocketAddress
++import java.net.URLDecoder
++import java.nio.charset.StandardCharsets
++import java.security.SecureRandom
++import java.util.Collections
++import java.util.LinkedHashMap
++import java.util.Locale
++import java.util.concurrent.CompletableFuture
++import java.util.concurrent.Executors
++import java.util.concurrent.TimeUnit
++import java.util.concurrent.atomic.AtomicLong
++import javax.imageio.IIOImage
++import javax.imageio.ImageIO
++import javax.imageio.ImageWriteParam
++
++/**
++ * Generates seek-preview JPEG thumbnails locally when Seekr.tv is unavailable.
++ *
++ * Uses the already-bundled libmpv library (Windows libmpv-2.dll, macOS libmpv.2.dylib,
++ * Linux libmpv.so.2) via JNA software rendering (MPV_RENDER_API_TYPE_SW) so no extra
++ * binaries or native bridge recompilation are needed on Windows or macOS.
++ *
++ * Served only on 127.0.0.1 with a random per-session token.
++ */
++internal object LocalSeekThumbnailGenerator {
++    private const val THUMB_WIDTH = 320
++    private const val THUMB_HEIGHT = 180
++    private const val BYTES_PER_PIXEL = 4
++    private const val BUCKET_MS = 5_000L
++    private const val MAX_CACHE_ENTRIES = 120
++    private const val JPEG_QUALITY = 0.78f
++
++    // mpv/client.h event IDs
++    private const val MPV_EVENT_NONE = 0
++    private const val MPV_EVENT_SHUTDOWN = 1
++    private const val MPV_EVENT_END_FILE = 7
++    private const val MPV_EVENT_FILE_LOADED = 8
++    private const val MPV_EVENT_PLAYBACK_RESTART = 21
++
++    // mpv/render.h param types
++    private const val MPV_RENDER_PARAM_INVALID = 0
++    private const val MPV_RENDER_PARAM_API_TYPE = 1
++    private const val MPV_RENDER_PARAM_SW_SIZE = 17
++    private const val MPV_RENDER_PARAM_SW_FORMAT = 18
++    private const val MPV_RENDER_PARAM_SW_STRIDE = 19
++    private const val MPV_RENDER_PARAM_SW_POINTER = 20
++    private const val MPV_RENDER_UPDATE_FRAME = 1L
++
++    private val log = Logger.withTag("LocalSeekThumbs")
++    private val rng = SecureRandom()
++
++    private val lock = Any()
++    private var server: HttpServer? = null
++    private var serverPort: Int = 0
++    private var sessionToken: String = ""
++    private var currentSourceUrl: String = ""
++    private var currentHeaders: List<String> = emptyList()
++    private var sourceGeneration: Long = 0L
++
++    private val latestRequestId = AtomicLong(0L)
++    private val worker = Executors.newSingleThreadExecutor { runnable ->
++        Thread(runnable, "nuvio-local-seek-thumbs").apply { isDaemon = true }
++    }
++
++    private val cache: MutableMap<String, ByteArray> = Collections.synchronizedMap(
++        object : LinkedHashMap<String, ByteArray>(MAX_CACHE_ENTRIES + 1, 0.75f, true) {
++            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean =
++                size > MAX_CACHE_ENTRIES
++        },
++    )
++
++    // Owned exclusively by [worker] thread
++    private var mpvLib: MpvLibrary? = null
++    private var mpvHandle: Pointer? = null
++    private var renderCtx: Pointer? = null
++    private var loadedSourceUrl: String = ""
++    private var loadedGeneration: Long = -1L
++    private var apiTypeMem: Memory? = null
++    private var swFormatMem: Memory? = null
++    private var swSizeMem: Memory? = null
++    private var swStrideMem: Memory? = null
++    private var pixelBufferMem: Memory? = null
++    private var alignedPixelPtr: Pointer? = null
++    private var rowStrideBytes: Int = 0
++
++    @Volatile
++    private var mpvUnavailableLogged = false
++
++    fun configureSource(sourceUrl: String, headerLines: List<String>) {
++        synchronized(lock) {
++            if (sourceUrl == currentSourceUrl && headerLines == currentHeaders) return
++            currentSourceUrl = sourceUrl
++            currentHeaders = headerLines
++            sourceGeneration++
++            cache.clear()
++        }
++    }
++
++    fun getPreviewBaseUrl(): String {
++        synchronized(lock) {
++            if (currentSourceUrl.isBlank()) return ""
++            if (server == null) {
++                startServerLocked()
++            }
++            if (serverPort <= 0 || sessionToken.isBlank()) return ""
++            return "http://127.0.0.1:$serverPort/thumb?token=$sessionToken"
++        }
++    }
++
++    fun reset() {
++        val gen: Long
++        synchronized(lock) {
++            currentSourceUrl = ""
++            currentHeaders = emptyList()
++            sourceGeneration++
++            gen = sourceGeneration
++            cache.clear()
++            latestRequestId.incrementAndGet()
++        }
++        worker.execute {
++            if (loadedGeneration != gen) {
++                teardownMpvOnWorker()
++            }
++        }
++    }
++
++    private fun startServerLocked() {
++        runCatching {
++            val tokenBytes = ByteArray(16)
++            rng.nextBytes(tokenBytes)
++            sessionToken = tokenBytes.joinToString("") { "%02x".format(it) }
++
++            val http = HttpServer.create(
++                InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
++                8,
++            )
++            http.executor = Executors.newCachedThreadPool { r ->
++                Thread(r, "nuvio-seek-thumb-http").apply { isDaemon = true }
++            }
++            http.createContext("/thumb") { exchange -> handleThumbRequest(exchange) }
++            http.start()
++            server = http
++            serverPort = http.address.port
++            log.d { "Local seek preview server listening on 127.0.0.1:$serverPort" }
++        }.onFailure { error ->
++            log.w(error) { "Failed to start local seek preview HTTP server" }
++            server = null
++            serverPort = 0
++        }
++    }
++
++    private fun handleThumbRequest(exchange: HttpExchange) {
++        try {
++            val params = parseQueryParams(exchange.requestURI.rawQuery.orEmpty())
++            val reqToken = params["token"].orEmpty()
++            val targetMs = params["ms"]?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
++
++            val expectedToken: String
++            val srcUrl: String
++            val headers: List<String>
++            val gen: Long
++            synchronized(lock) {
++                expectedToken = sessionToken
++                srcUrl = currentSourceUrl
++                headers = currentHeaders
++                gen = sourceGeneration
++            }
++
++            if (reqToken.isBlank() || reqToken != expectedToken) {
++                sendStatus(exchange, 403)
++                return
++            }
++            if (srcUrl.isBlank()) {
++                sendStatus(exchange, 404)
++                return
++            }
++
++            val snappedMs = ((targetMs + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS
++            val cacheKey = "$gen:$snappedMs"
++            cache[cacheKey]?.let { cached ->
++                sendJpeg(exchange, cached)
++                return
++            }
++
++            val requestId = latestRequestId.incrementAndGet()
++            val future = CompletableFuture<ByteArray?>()
++            worker.execute {
++                val jpeg = runCatching {
++                    extractFrameOnWorker(
++                        requestId = requestId,
++                        generation = gen,
++                        sourceUrl = srcUrl,
++                        headerLines = headers,
++                        targetMs = snappedMs,
++                    )
++                }.onFailure { error ->
++                    log.w(error) { "Local frame extraction failed at ${snappedMs}ms" }
++                }.getOrNull()
++                if (jpeg != null) {
++                    cache[cacheKey] = jpeg
++                }
++                future.complete(jpeg)
++            }
++
++            val bytes = runCatching { future.get(8, TimeUnit.SECONDS) }.getOrNull()
++            if (bytes != null && bytes.isNotEmpty()) {
++                sendJpeg(exchange, bytes)
++            } else {
++                sendStatus(exchange, 204)
++            }
++        } catch (_: Throwable) {
++            runCatching { sendStatus(exchange, 500) }
++        } finally {
++            runCatching { exchange.close() }
++        }
++    }
++
++    private fun extractFrameOnWorker(
++        requestId: Long,
++        generation: Long,
++        sourceUrl: String,
++        headerLines: List<String>,
++        targetMs: Long,
++    ): ByteArray? {
++        if (requestId != latestRequestId.get()) return null
++        synchronized(lock) {
++            if (generation != sourceGeneration) return null
++        }
++
++        if (!ensureMpvInitializedOnWorker()) return null
++        val lib = mpvLib ?: return null
++        val mpv = mpvHandle ?: return null
++        val ctx = renderCtx ?: return null
++
++        if (loadedSourceUrl != sourceUrl || loadedGeneration != generation) {
++            if (!loadSourceOnWorker(lib, mpv, sourceUrl, headerLines, requestId, generation)) {
++                return null
++            }
++            loadedSourceUrl = sourceUrl
++            loadedGeneration = generation
++        }
++
++        if (requestId != latestRequestId.get()) return null
++
++        // Fast keyframe seek
++        val secStr = String.format(Locale.ROOT, "%.2f", targetMs / 1000.0)
++        val seekRc = lib.mpv_command(mpv, arrayOf("seek", secStr, "absolute+keyframes", null))
++        if (seekRc < 0) return null
++
++        // Wait for playback restart after seek (or cancel early if a newer scrub arrives)
++        val seekDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(4_000)
++        var restarted = false
++        while (System.nanoTime() < seekDeadline) {
++            if (requestId != latestRequestId.get()) return null
++            val evPtr = lib.mpv_wait_event(mpv, 0.08) ?: continue
++            val eventId = evPtr.getInt(0)
++            if (eventId == MPV_EVENT_PLAYBACK_RESTART) {
++                restarted = true
++                break
++            }
++            if (eventId == MPV_EVENT_END_FILE || eventId == MPV_EVENT_SHUTDOWN) {
++                return null
++            }
++        }
++        if (!restarted) return null
++
++        // Wait briefly for libmpv to mark a fresh frame ready, then render to rgb0 buffer
++        val frameDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)
++        var attempts = 0
++        while (System.nanoTime() < frameDeadline && attempts < 3) {
++            if (requestId != latestRequestId.get()) return null
++            val flags = lib.mpv_render_context_update(ctx)
++            if ((flags and MPV_RENDER_UPDATE_FRAME) != 0L || attempts == 0) {
++                val jpeg = renderBufferToJpeg(lib, ctx)
++                if (jpeg != null) return jpeg
++                attempts++
++            }
++            Thread.sleep(50)
++        }
++        return null
++    }
++
++    private fun loadSourceOnWorker(
++        lib: MpvLibrary,
++        mpv: Pointer,
++        sourceUrl: String,
++        headerLines: List<String>,
++        requestId: Long,
++        generation: Long,
++    ): Boolean {
++        val uaHeader = headerLines.firstOrNull { it.startsWith("User-Agent:", ignoreCase = true) }
++            ?.substringAfter(':')
++            ?.trim()
++            .orEmpty()
++        if (uaHeader.isNotBlank()) {
++            lib.mpv_set_property_string(mpv, "user-agent", uaHeader)
++        }
++        val otherHeaders = headerLines
++            .filterNot { it.startsWith("User-Agent:", ignoreCase = true) }
++            .filter { it.contains(':') }
++        lib.mpv_set_property_string(
++            mpv,
++            "http-header-fields",
++            otherHeaders.joinToString(","),
++        )
++
++        val rc = lib.mpv_command(mpv, arrayOf("loadfile", sourceUrl, "replace", null))
++        if (rc < 0) return false
++
++        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
++        while (System.nanoTime() < deadline) {
++            if (requestId != latestRequestId.get()) return false
++            synchronized(lock) {
++                if (generation != sourceGeneration) return false
++            }
++            val evPtr = lib.mpv_wait_event(mpv, 0.1) ?: continue
++            val eventId = evPtr.getInt(0)
++            if (eventId == MPV_EVENT_FILE_LOADED) return true
++            if (eventId == MPV_EVENT_END_FILE || eventId == MPV_EVENT_SHUTDOWN) return false
++        }
++        return false
++    }
++
++    private fun renderBufferToJpeg(lib: MpvLibrary, ctx: Pointer): ByteArray? {
++        val sizeMem = swSizeMem ?: return null
++        val formatMem = swFormatMem ?: return null
++        val strideMem = swStrideMem ?: return null
++        val pixelPtr = alignedPixelPtr ?: return null
++
++        val params = MpvRenderParam().toArray(5) as Array<MpvRenderParam>
++        params[0].type = MPV_RENDER_PARAM_SW_SIZE
++        params[0].data = sizeMem
++        params[1].type = MPV_RENDER_PARAM_SW_FORMAT
++        params[1].data = formatMem
++        params[2].type = MPV_RENDER_PARAM_SW_STRIDE
++        params[2].data = strideMem
++        params[3].type = MPV_RENDER_PARAM_SW_POINTER
++        params[3].data = pixelPtr
++        params[4].type = MPV_RENDER_PARAM_INVALID
++        params[4].data = null
++        params[0].write()
++        params[1].write()
++        params[2].write()
++        params[3].write()
++        params[4].write()
++
++        val rc = lib.mpv_render_context_render(ctx, params[0].pointer)
++        if (rc < 0) return null
++
++        val totalBytes = rowStrideBytes * THUMB_HEIGHT
++        val raw = pixelPtr.getByteArray(0, totalBytes)
++
++        // Skip completely black uninitialized frames
++        var hasNonBlack = false
++        val image = BufferedImage(THUMB_WIDTH, THUMB_HEIGHT, BufferedImage.TYPE_INT_RGB)
++        val pixels = IntArray(THUMB_WIDTH * THUMB_HEIGHT)
++        var dstIdx = 0
++        for (y in 0 until THUMB_HEIGHT) {
++            var srcIdx = y * rowStrideBytes
++            for (x in 0 until THUMB_WIDTH) {
++                val r = raw[srcIdx].toInt() and 0xFF
++                val g = raw[srcIdx + 1].toInt() and 0xFF
++                val b = raw[srcIdx + 2].toInt() and 0xFF
++                if (!hasNonBlack && (r or g or b) != 0) {
++                    hasNonBlack = true
++                }
++                pixels[dstIdx++] = (r shl 16) or (g shl 8) or b
++                srcIdx += BYTES_PER_PIXEL
++            }
++        }
++        if (!hasNonBlack) return null
++
++        image.setRGB(0, 0, THUMB_WIDTH, THUMB_HEIGHT, pixels, 0, THUMB_WIDTH)
++        val out = ByteArrayOutputStream(16_384)
++        val writers = ImageIO.getImageWritersByFormatName("jpeg")
++        if (writers.hasNext()) {
++            val writer = writers.next()
++            try {
++                val param = writer.defaultWriteParam
++                if (param.canWriteCompressed()) {
++                    param.compressionMode = ImageWriteParam.MODE_EXPLICIT
++                    param.compressionQuality = JPEG_QUALITY
++                }
++                ImageIO.createImageOutputStream(out).use { ios ->
++                    writer.output = ios
++                    writer.write(null, IIOImage(image, null, null), param)
++                }
++            } finally {
++                writer.dispose()
++            }
++        } else {
++            ImageIO.write(image, "jpg", out)
++        }
++        return out.toByteArray()
++    }
++
++    private fun ensureMpvInitializedOnWorker(): Boolean {
++        if (mpvHandle != null && renderCtx != null && mpvLib != null) return true
++
++        val lib = loadMpvLibrary() ?: return false
++        val handle = lib.mpv_create() ?: return false
++
++        val options = linkedMapOf(
++            "vo" to "libmpv",
++            "ao" to "null",
++            "vid" to "auto",
++            "aid" to "no",
++            "sid" to "no",
++            "sub-auto" to "no",
++            "audio-file-auto" to "no",
++            "hwdec" to "no",
++            "pause" to "yes",
++            "keep-open" to "yes",
++            "idle" to "yes",
++            "osc" to "no",
++            "osd-level" to "0",
++            "terminal" to "no",
++            "msg-level" to "all=no",
++            "sw-fast" to "yes",
++            "vd-lavc-threads" to "2",
++            "vd-lavc-fast" to "yes",
++            "vd-lavc-skiploopfilter" to "all",
++            "demuxer-max-bytes" to "16MiB",
++            "demuxer-max-back-bytes" to "4MiB",
++            "demuxer-readahead-secs" to "2",
++            "hr-seek" to "no",
++            "network-timeout" to "8",
++            "tls-verify" to "yes",
++        )
++        options.forEach { (k, v) -> lib.mpv_set_option_string(handle, k, v) }
++
++        if (lib.mpv_initialize(handle) < 0) {
++            lib.mpv_terminate_destroy(handle)
++            return false
++        }
++
++        val apiType = Memory(4L).apply { setString(0, "sw", StandardCharsets.UTF_8.name()) }
++        val params = MpvRenderParam().toArray(2) as Array<MpvRenderParam>
++        params[0].type = MPV_RENDER_PARAM_API_TYPE
++        params[0].data = apiType
++        params[1].type = MPV_RENDER_PARAM_INVALID
++        params[1].data = null
++        params[0].write()
++        params[1].write()
++
++        val ctxRef = PointerByReference()
++        val renderRc = lib.mpv_render_context_create(ctxRef, handle, params[0].pointer)
++        if (renderRc < 0 || ctxRef.value == null) {
++            log.w { "mpv_render_context_create(sw) failed rc=$renderRc" }
++            lib.mpv_terminate_destroy(handle)
++            return false
++        }
++
++        val stride = ((THUMB_WIDTH * BYTES_PER_PIXEL) + 63) and 63.inv()
++        val rawMem = Memory(stride.toLong() * THUMB_HEIGHT + 64L)
++        val rawPeer = Pointer.nativeValue(rawMem)
++        val alignedOffset = ((64L - (rawPeer and 63L)) and 63L)
++
++        mpvLib = lib
++        mpvHandle = handle
++        renderCtx = ctxRef.value
++        apiTypeMem = apiType
++        swFormatMem = Memory(8L).apply { setString(0, "rgb0", StandardCharsets.UTF_8.name()) }
++        swSizeMem = Memory(8L).apply {
++            setInt(0, THUMB_WIDTH)
++            setInt(4, THUMB_HEIGHT)
++        }
++        swStrideMem = Memory(8L).apply { setLong(0, stride.toLong()) }
++        pixelBufferMem = rawMem
++        alignedPixelPtr = rawMem.share(alignedOffset)
++        rowStrideBytes = stride
++        log.d { "Initialized headless libmpv SW thumbnailer (${THUMB_WIDTH}x$THUMB_HEIGHT, stride=$stride)" }
++        return true
++    }
++
++    private fun teardownMpvOnWorker() {
++        val lib = mpvLib
++        val ctx = renderCtx
++        val handle = mpvHandle
++        renderCtx = null
++        mpvHandle = null
++        loadedSourceUrl = ""
++        loadedGeneration = -1L
++        if (lib != null) {
++            if (ctx != null) runCatching { lib.mpv_render_context_free(ctx) }
++            if (handle != null) runCatching { lib.mpv_terminate_destroy(handle) }
++        }
++    }
++
++    private fun loadMpvLibrary(): MpvLibrary? {
++        mpvLib?.let { return it }
++        runCatching { NativePlayerBridge.ensureLoaded() }
++        val libDir = NativePlayerBridge.nativeLibraryDirectory
++        val candidateNames = when (DesktopHostOs.current) {
++            DesktopHostOs.WINDOWS -> listOf("libmpv-2.dll", "mpv-2.dll")
++            DesktopHostOs.MACOS -> listOf("libmpv.2.dylib", "libmpv.dylib")
++            DesktopHostOs.LINUX -> listOf("libmpv.so.2", "libmpv.so")
++            DesktopHostOs.UNKNOWN -> emptyList()
++        }
++
++        val candidates = buildList {
++            if (libDir != null) {
++                candidateNames.forEach { add(File(libDir, it)) }
++            }
++        }.filter { it.isFile }
++
++        for (file in candidates) {
++            val loaded = runCatching {
++                Native.load(file.absolutePath, MpvLibrary::class.java)
++            }.onFailure { error ->
++                log.w(error) { "Failed to load libmpv from ${file.absolutePath}" }
++            }.getOrNull()
++            if (loaded != null) {
++                log.d { "Loaded libmpv for seek thumbnails from ${file.absolutePath}" }
++                return loaded
++            }
++        }
++
++        if (!mpvUnavailableLogged) {
++            mpvUnavailableLogged = true
++            log.w { "No bundled libmpv found for local seek thumbnails (dir=${libDir?.absolutePath})" }
++        }
++        return null
++    }
++
++    private fun parseQueryParams(rawQuery: String): Map<String, String> =
++        if (rawQuery.isBlank()) {
++            emptyMap()
++        } else {
++            rawQuery.split('&').mapNotNull { part ->
++                val idx = part.indexOf('=')
++                if (idx <= 0) return@mapNotNull null
++                val key = URLDecoder.decode(part.substring(0, idx), StandardCharsets.UTF_8)
++                val value = URLDecoder.decode(part.substring(idx + 1), StandardCharsets.UTF_8)
++                key to value
++            }.toMap()
++        }
++
++    private fun sendJpeg(exchange: HttpExchange, bytes: ByteArray) {
++        exchange.responseHeaders.add("Content-Type", "image/jpeg")
++        exchange.responseHeaders.add("Cache-Control", "no-store")
++        exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
++        exchange.sendResponseHeaders(200, bytes.size.toLong())
++        exchange.responseBody.use { it.write(bytes) }
++    }
++
++    private fun sendStatus(exchange: HttpExchange, status: Int) {
++        exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
++        exchange.sendResponseHeaders(status, -1)
++    }
++
++    @Structure.FieldOrder("type", "data")
++    class MpvRenderParam : Structure() {
++        @JvmField var type: Int = 0
++        @JvmField var data: Pointer? = null
++    }
++
++    interface MpvLibrary : Library {
++        fun mpv_create(): Pointer?
++        fun mpv_set_option_string(ctx: Pointer, name: String, data: String): Int
++        fun mpv_initialize(ctx: Pointer): Int
++        fun mpv_terminate_destroy(ctx: Pointer)
++        fun mpv_command(ctx: Pointer, args: Array<String?>): Int
++        fun mpv_set_property_string(ctx: Pointer, name: String, data: String): Int
++        fun mpv_wait_event(ctx: Pointer, timeout: Double): Pointer?
++        fun mpv_render_context_create(res: PointerByReference, mpv: Pointer, params: Pointer): Int
++        fun mpv_render_context_update(ctx: Pointer): Long
++        fun mpv_render_context_render(ctx: Pointer, params: Pointer): Int
++        fun mpv_render_context_free(ctx: Pointer)
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
+index 03f2a3603..017bd34eb 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
+@@ -17,6 +17,7 @@ import com.nuvio.app.features.player.PlayerControlsAction
+ import com.nuvio.app.features.player.PlayerControlsState
+ import com.nuvio.app.features.player.PlayerChapter
+ import com.nuvio.app.features.player.PlayerSettingsRepository
++import com.nuvio.app.features.settings.SeekPreviewRepository
+ import com.nuvio.app.features.player.MpvErrorLog
+ import com.nuvio.app.features.player.PlayerEngineController
+ import com.nuvio.app.features.player.PlayerMediaInfo
+@@ -543,10 +544,45 @@ internal class NativePlayerController(
+         currentVolumeLevel = stateWithVolume.volumeLevel ?: currentVolumeLevel
+         controlsState = stateWithVolume
+         val isFullscreen = isDesktopAppFullscreen(SwingUtilities.getWindowAncestor(host))
++        val seekPreviewsEnabled = SeekPreviewRepository.isEnabled()
++        val effectiveDuration = if (stateWithVolume.durationMs > 0L) {
++            stateWithVolume.durationMs
++        } else {
++            current.takeIf { it != 0L }?.let { NativePlayerBridge.durationMs(it) } ?: 0L
++        }
++        val activePending = pendingSource
++        if (seekPreviewsEnabled && activePending != null) {
++            LocalSeekThumbnailGenerator.configureSource(
++                sourceUrl = activePending.sourceUrl,
++                headerLines = activePending.headerLines,
++            )
++        }
++        SeekrPreviewManager.ensureLoaded(
++            enabled = seekPreviewsEnabled,
++            apiKey = SeekPreviewRepository.getSeekrKey(),
++            videoId = stateWithVolume.videoId,
++            imdbId = stateWithVolume.imdbId,
++            tmdbId = stateWithVolume.tmdbId,
++            isSeries = stateWithVolume.isSeries,
++            season = stateWithVolume.seasonNumber,
++            episode = stateWithVolume.episodeNumber,
++            durationMs = effectiveDuration,
++            onStateChanged = ::refreshControlsForImage,
++        )
++        val seekrStatus = SeekrPreviewManager.status
++        val localPreviewUrl = if (seekPreviewsEnabled && seekrStatus == SeekrLookupStatus.UNAVAILABLE) {
++            LocalSeekThumbnailGenerator.getPreviewBaseUrl()
++        } else {
++            ""
++        }
+         val structureKey = NativeControlsStructureKey(
+             state = stateWithVolume.nativeControlsStructureKey(),
+             isFullscreen = isFullscreen,
+             isInPip = DesktopPlayerPictureInPicture.isEnabled,
++            seekPreviewsEnabled = seekPreviewsEnabled,
++            seekrStatus = seekrStatus,
++            seekrCuesCount = SeekrPreviewManager.currentCues.size,
++            localPreviewUrl = localPreviewUrl,
+         )
+         if (structureKey == lastSentControlsStructureKey) return
+         lastSentControlsStructureKey = structureKey
+@@ -554,9 +590,19 @@ internal class NativePlayerController(
+             "updateControls handle=$current title=${stateWithVolume.title.take(40)} " +
+                 "pos=${stateWithVolume.positionMs} duration=${stateWithVolume.durationMs} " +
+                 "speed=${stateWithVolume.playbackSpeedLabel} audioLabel=${stateWithVolume.audioLabel} " +
+-                "subsLabel=${stateWithVolume.subtitlesLabel} fullscreen=$isFullscreen"
++                "subsLabel=${stateWithVolume.subtitlesLabel} fullscreen=$isFullscreen " +
++                "seekr=$seekrStatus cues=${SeekrPreviewManager.currentCues.size}"
+         }
+-        NativePlayerBridge.updateControls(current, stateWithVolume.toControlsJson(isFullscreen, ::refreshControlsForImage))
++        NativePlayerBridge.updateControls(
++            current,
++            stateWithVolume.toControlsJson(
++                isFullscreen = isFullscreen,
++                seekPreviewsEnabled = seekPreviewsEnabled,
++                seekrStatus = seekrStatus,
++                localPreviewUrl = localPreviewUrl,
++                onImageReady = ::refreshControlsForImage,
++            ),
++        )
+     }
+ 
+     private fun refreshControlsForImage() {
+@@ -862,6 +908,8 @@ internal class NativePlayerController(
+         synchronized(lifecycleLock) {
+             releaseRequested = true
+         }
++        SeekrPreviewManager.reset()
++        LocalSeekThumbnailGenerator.reset()
+         host.resetCursorVisibility()
+         invalidateForRelease()
+         val callback = ReleaseCallback(onReleased, onReleaseFailed)
+@@ -1516,11 +1564,40 @@ private data class NativeControlsStructureKey(
+     val state: PlayerControlsState,
+     val isFullscreen: Boolean,
+     val isInPip: Boolean,
++    val seekPreviewsEnabled: Boolean = false,
++    val seekrStatus: SeekrLookupStatus = SeekrLookupStatus.IDLE,
++    val seekrCuesCount: Int = 0,
++    val localPreviewUrl: String = "",
+ )
+ 
+-private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageReady: () -> Unit): String =
++private fun PlayerControlsState.toControlsJson(
++    isFullscreen: Boolean,
++    seekPreviewsEnabled: Boolean,
++    seekrStatus: SeekrLookupStatus,
++    localPreviewUrl: String,
++    onImageReady: () -> Unit,
++): String =
+     buildString {
+         append('{')
++        appendJsonField("seekPreviewsEnabled", seekPreviewsEnabled)
++        append(',')
++        appendJsonField("seekrStatus", seekrStatus.name.lowercase())
++        append(',')
++        appendJsonField("seekrScale", SeekrPreviewManager.currentScale)
++        append(',')
++        appendJsonField("localPreviewUrl", localPreviewUrl)
++        append(',')
++        appendJsonArrayField("seekrCues", SeekrPreviewManager.currentCues) { cue ->
++            append("{\"startMs\":").append(cue.startMs)
++            append(",\"endMs\":").append(cue.endMs)
++            append(",\"sheetUrl\":").append(cue.sheetUrl.toJsonString())
++            append(",\"x\":").append(cue.x)
++            append(",\"y\":").append(cue.y)
++            append(",\"w\":").append(cue.w)
++            append(",\"h\":").append(cue.h)
++            append('}')
++        }
++        append(',')
+         appendJsonField("title", title)
+         append(',')
+         appendJsonField("episodeText", episodeText)
+@@ -2018,6 +2095,15 @@ private fun StringBuilder.appendJsonField(name: String, value: Long) {
+     append('"').append(name).append("\":").append(value)
+ }
+ 
++private fun StringBuilder.appendJsonField(name: String, value: Float) {
++    append('"').append(name).append("\":")
++    if (value.isNaN() || value.isInfinite()) {
++        append("1.0")
++    } else {
++        append(value)
++    }
++}
++
+ private fun StringBuilder.appendJsonField(name: String, value: Float?) {
+     append('"').append(name).append("\":")
+     if (value == null || value.isNaN() || value.isInfinite()) {
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/SeekrPreviewManager.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/SeekrPreviewManager.kt
+new file mode 100644
+index 000000000..dc129a18e
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/SeekrPreviewManager.kt
+@@ -0,0 +1,311 @@
++package com.nuvio.app.features.player.desktop
++
++import co.touchlab.kermit.Logger
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.launch
++import java.net.URI
++import java.net.URLEncoder
++import java.net.http.HttpClient
++import java.net.http.HttpRequest
++import java.net.http.HttpResponse
++import java.nio.charset.StandardCharsets
++import java.time.Duration
++
++internal enum class SeekrLookupStatus {
++    IDLE,
++    LOADING,
++    READY,
++    UNAVAILABLE,
++}
++
++internal data class SeekPreviewCue(
++    val startMs: Long,
++    val endMs: Long,
++    val sheetUrl: String,
++    val x: Int,
++    val y: Int,
++    val w: Int,
++    val h: Int,
++)
++
++/**
++ * Fetches pre-generated Seekr.tv WebVTT sprite tiles when a key is configured
++ * and the title is available. Marks [status] as [SeekrLookupStatus.UNAVAILABLE]
++ * on missing key, 404, empty cues, or network failure so the local libmpv
++ * thumbnail generator takes over seamlessly.
++ */
++internal object SeekrPreviewManager {
++    private val log = Logger.withTag("SeekrPreviewManager")
++    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
++    private val httpClient: HttpClient = HttpClient.newBuilder()
++        .connectTimeout(Duration.ofSeconds(6))
++        .followRedirects(HttpClient.Redirect.NORMAL)
++        .build()
++
++    @Volatile
++    private var sessionToken: Long = 0L
++
++    @Volatile
++    private var currentLookupKey: String? = null
++
++    @Volatile
++    var currentCues: List<SeekPreviewCue> = emptyList()
++        private set
++
++    @Volatile
++    var currentScale: Float = 1.0f
++        private set
++
++    @Volatile
++    var status: SeekrLookupStatus = SeekrLookupStatus.IDLE
++        private set
++
++    @Synchronized
++    fun reset() {
++        sessionToken++
++        currentLookupKey = null
++        currentCues = emptyList()
++        currentScale = 1.0f
++        status = SeekrLookupStatus.IDLE
++    }
++
++    fun ensureLoaded(
++        enabled: Boolean,
++        apiKey: String,
++        videoId: String,
++        imdbId: String,
++        tmdbId: Int?,
++        isSeries: Boolean,
++        season: Int?,
++        episode: Int?,
++        durationMs: Long,
++        onStateChanged: () -> Unit,
++    ) {
++        if (!enabled) {
++            if (status != SeekrLookupStatus.IDLE || currentCues.isNotEmpty()) {
++                reset()
++                onStateChanged()
++            }
++            return
++        }
++
++        val trimmedKey = apiKey.trim()
++        if (trimmedKey.isBlank()) {
++            if (status != SeekrLookupStatus.UNAVAILABLE) {
++                currentLookupKey = "no_key"
++                currentCues = emptyList()
++                currentScale = 1.0f
++                status = SeekrLookupStatus.UNAVAILABLE
++                onStateChanged()
++            }
++            return
++        }
++
++        if (durationMs <= 0L) return
++
++        val cleanImdbId = imdbId.ifBlank {
++            Regex("tt\\d+").find(videoId)?.value.orEmpty()
++        }
++        val cleanTmdbId = tmdbId ?: if (cleanImdbId.isBlank()) {
++            videoId.substringBefore(':').filter { it.isDigit() }.toIntOrNull()
++        } else {
++            null
++        }
++
++        if (cleanImdbId.isBlank() && cleanTmdbId == null) {
++            if (status != SeekrLookupStatus.UNAVAILABLE) {
++                currentLookupKey = "no_id"
++                currentCues = emptyList()
++                status = SeekrLookupStatus.UNAVAILABLE
++                onStateChanged()
++            }
++            return
++        }
++
++        var sNum = season
++        var epNum = episode
++        if (sNum == null || epNum == null) {
++            val seriesMatch = Regex(""":(\d+):(\d+)""").find(videoId)
++            if (seriesMatch != null) {
++                sNum = seriesMatch.groupValues[1].toIntOrNull()
++                epNum = seriesMatch.groupValues[2].toIntOrNull()
++            }
++        }
++
++        val hasSeriesInfo = (isSeries || (sNum != null && epNum != null)) && sNum != null && epNum != null
++        val durationBucket = Math.round(durationMs / 30000.0)
++        val keyHash = trimmedKey.hashCode()
++        val lookupKey = "${cleanImdbId}_${cleanTmdbId}_${hasSeriesInfo}_${sNum}_${epNum}_${durationBucket}_$keyHash"
++
++        val token: Long
++        synchronized(this) {
++            if (lookupKey == currentLookupKey && status != SeekrLookupStatus.IDLE) return
++            currentLookupKey = lookupKey
++            currentCues = emptyList()
++            currentScale = 1.0f
++            status = SeekrLookupStatus.LOADING
++            token = ++sessionToken
++        }
++        onStateChanged()
++
++        scope.launch {
++            val result = runCatching {
++                fetchSprites(
++                    apiKey = trimmedKey,
++                    cleanImdbId = cleanImdbId,
++                    cleanTmdbId = cleanTmdbId,
++                    hasSeriesInfo = hasSeriesInfo,
++                    season = sNum,
++                    episode = epNum,
++                    durationMs = durationMs,
++                )
++            }.onFailure { error ->
++                log.w(error) { "Seekr lookup exception" }
++            }.getOrNull()
++
++            synchronized(this@SeekrPreviewManager) {
++                if (token != sessionToken) return@launch
++                if (result != null && result.first.isNotEmpty()) {
++                    currentCues = result.first
++                    currentScale = result.second
++                    status = SeekrLookupStatus.READY
++                    log.d { "Seekr loaded ${result.first.size} cues (scale=${result.second})" }
++                } else {
++                    currentCues = emptyList()
++                    currentScale = 1.0f
++                    status = SeekrLookupStatus.UNAVAILABLE
++                    log.d { "Seekr unavailable for $lookupKey; using local libmpv fallback" }
++                }
++            }
++            onStateChanged()
++        }
++    }
++
++    private fun fetchSprites(
++        apiKey: String,
++        cleanImdbId: String,
++        cleanTmdbId: Int?,
++        hasSeriesInfo: Boolean,
++        season: Int?,
++        episode: Int?,
++        durationMs: Long,
++    ): Pair<List<SeekPreviewCue>, Float>? {
++        val params = StringBuilder()
++        params.append("duration_ms=").append(durationMs)
++
++        if (hasSeriesInfo) {
++            if (cleanTmdbId != null) {
++                params.append("&show_tmdb_id=").append(cleanTmdbId)
++            } else if (cleanImdbId.isNotBlank()) {
++                params.append("&show_imdb_id=").append(URLEncoder.encode(cleanImdbId, StandardCharsets.UTF_8))
++            }
++            params.append("&season=").append(season)
++            params.append("&episode=").append(episode)
++        } else {
++            if (cleanTmdbId != null) {
++                params.append("&tmdb_id=").append(cleanTmdbId)
++            } else if (cleanImdbId.isNotBlank()) {
++                params.append("&imdb_id=").append(URLEncoder.encode(cleanImdbId, StandardCharsets.UTF_8))
++            }
++        }
++
++        val apiUrl = "https://api.seekr.tv/sprites?$params"
++        val request = HttpRequest.newBuilder()
++            .uri(URI.create(apiUrl))
++            .header("X-API-Key", apiKey)
++            .header("Accept", "application/json")
++            .timeout(Duration.ofSeconds(8))
++            .GET()
++            .build()
++
++        val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
++        if (response.statusCode() !in 200..299) {
++            log.d { "Seekr lookup HTTP ${response.statusCode()}" }
++            return null
++        }
++
++        val body = response.body()
++        val vttUrl = Regex(""""vtt_url"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1)
++            ?.replace("\\/", "/")
++            ?.replace("\\u0026", "&")
++            ?.takeIf { it.isNotBlank() }
++            ?: return null
++        val scale = Regex(""""scale"\s*:\s*([0-9.]+)""").find(body)?.groupValues?.get(1)
++            ?.toFloatOrNull()
++            ?.takeIf { it > 0f }
++            ?: 1.0f
++
++        val vttRequest = HttpRequest.newBuilder()
++            .uri(URI.create(vttUrl))
++            .timeout(Duration.ofSeconds(8))
++            .GET()
++            .build()
++
++        val vttResponse = httpClient.send(vttRequest, HttpResponse.BodyHandlers.ofString())
++        if (vttResponse.statusCode() !in 200..299) return null
++
++        val cues = parseWebVtt(vttResponse.body(), vttUrl)
++        return if (cues.isNotEmpty()) cues to scale else null
++    }
++
++    internal fun parseWebVtt(vttText: String, baseVttUrl: String): List<SeekPreviewCue> {
++        val cues = mutableListOf<SeekPreviewCue>()
++        val lines = vttText.lines()
++        var i = 0
++        while (i < lines.size) {
++            val line = lines[i].trim()
++            if (line.contains("-->")) {
++                val times = line.split("-->")
++                val startMs = parseVttTimestamp(times[0].trim())
++                val endMs = parseVttTimestamp(times[1].trim().substringBefore(' '))
++                val payload = StringBuilder()
++                while (i + 1 < lines.size && lines[i + 1].isNotBlank() && !lines[i + 1].contains("-->")) {
++                    i++
++                    payload.append(lines[i].trim())
++                }
++                val payloadStr = payload.toString()
++                if (payloadStr.isNotEmpty()) {
++                    val hashIdx = payloadStr.indexOf("#xywh=")
++                    if (hashIdx != -1) {
++                        var sheetUrl = payloadStr.substring(0, hashIdx)
++                        if (!sheetUrl.startsWith("http://") && !sheetUrl.startsWith("https://")) {
++                            sheetUrl = runCatching { URI(baseVttUrl).resolve(sheetUrl).toASCIIString() }
++                                .getOrDefault(sheetUrl)
++                        }
++                        val coords = payloadStr.substring(hashIdx + 6)
++                            .split(',')
++                            .mapNotNull { it.trim().toIntOrNull() }
++                        cues.add(
++                            SeekPreviewCue(
++                                startMs = startMs,
++                                endMs = endMs,
++                                sheetUrl = sheetUrl,
++                                x = coords.getOrElse(0) { 0 },
++                                y = coords.getOrElse(1) { 0 },
++                                w = coords.getOrElse(2) { 320 },
++                                h = coords.getOrElse(3) { 180 },
++                            ),
++                        )
++                    }
++                }
++            }
++            i++
++        }
++        return cues
++    }
++
++    private fun parseVttTimestamp(timeStr: String): Long {
++        val parts = timeStr.trim().split(':')
++        val seconds = when (parts.size) {
++            3 -> (parts[0].toDoubleOrNull() ?: 0.0) * 3600 +
++                (parts[1].toDoubleOrNull() ?: 0.0) * 60 +
++                (parts[2].toDoubleOrNull() ?: 0.0)
++            2 -> (parts[0].toDoubleOrNull() ?: 0.0) * 60 +
++                (parts[1].toDoubleOrNull() ?: 0.0)
++            else -> parts[0].toDoubleOrNull() ?: 0.0
++        }
++        return Math.round(seconds * 1000.0)
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.desktop.kt
+new file mode 100644
+index 000000000..9d339807d
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.desktop.kt
+@@ -0,0 +1,27 @@
++package com.nuvio.app.features.settings
++
++import com.nuvio.app.core.storage.DesktopStorage
++
++private const val seekPreviewStoreName = "nuvio_seek_preview"
++private const val seekPreviewEnabledKey = "enabled"
++private const val seekPreviewSeekrApiKey = "seekr_api_key"
++
++internal actual object SeekPreviewSettingsPlatform {
++    actual val isSupported: Boolean = true
++}
++
++internal actual object SeekPreviewSettingsStorage {
++    private val store = DesktopStorage.store(seekPreviewStoreName)
++
++    actual fun loadEnabled(): Boolean? = store.getBoolean(seekPreviewEnabledKey)
++
++    actual fun saveEnabled(enabled: Boolean) {
++        store.putBoolean(seekPreviewEnabledKey, enabled)
++    }
++
++    actual fun loadSeekrApiKey(): String? = store.getString(seekPreviewSeekrApiKey)
++
++    actual fun saveSeekrApiKey(apiKey: String) {
++        store.putString(seekPreviewSeekrApiKey, apiKey.trim().ifBlank { null })
++    }
++}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
+index abb3471f0..7b2fece55 100644
+--- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
+@@ -54,8 +54,8 @@ actual object AppUpdaterPlatform {
+         get() = currentOs != DesktopUpdaterOs.UNKNOWN && linuxInstallMethod != LinuxInstallMethod.FLATPAK
+ 
+     actual val releaseSource: AppUpdateReleaseSource = AppUpdateReleaseSource(
+-        owner = "NuvioMedia",
+-        repo = "NuvioDesktop",
++        owner = "aravayaan01-dev",
++        repo = "NuvioDesktopPrivate",
+         channelBranch = null,
+         includePrereleases = true,
+         userAgent = "NuvioDesktop",
+diff --git a/composeApp/src/desktopMain/resources/player-ui/controls.css b/composeApp/src/desktopMain/resources/player-ui/controls.css
+index f755492f1..df46539ed 100644
+--- a/composeApp/src/desktopMain/resources/player-ui/controls.css
++++ b/composeApp/src/desktopMain/resources/player-ui/controls.css
+@@ -3932,3 +3932,101 @@ svg {
+   align-items: center;
+   gap: 6px;
+ }
++
++/* Player clearlogo inside bottom controls metadata */
++.metadata-logo {
++  display: block;
++  width: auto;
++  height: auto;
++  max-width: min(360px, 38vw);
++  max-height: clamp(52px, 8.5vh, 84px);
++  margin-bottom: 6px;
++  object-fit: contain;
++  object-position: left bottom;
++  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.55));
++}
++
++.metadata-logo[hidden],
++.title[hidden] {
++  display: none;
++}
++
++.player.pip-mode .metadata-logo {
++  display: none;
++}
++
++/* Seek preview tooltip (Seekr.tv sprite sheets + local libmpv fallback) */
++.seek-preview-tooltip {
++  position: fixed;
++  bottom: calc(var(--bp, 28px) + 114px);
++  left: 50%;
++  transform: translateX(-50%);
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  gap: 6px;
++  pointer-events: none;
++  z-index: 40;
++  opacity: 0;
++  transition: opacity 120ms ease;
++}
++
++.seek-preview-tooltip.visible {
++  opacity: 1;
++}
++
++.seek-preview-tooltip[hidden] {
++  display: none;
++}
++
++.seek-preview-thumb-container {
++  position: relative;
++  width: 320px;
++  height: 180px;
++  border-radius: 10px;
++  overflow: hidden;
++  background: rgba(14, 14, 16, 0.94);
++  border: 1px solid rgba(255, 255, 255, 0.22);
++  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++}
++
++.seek-preview-canvas {
++  width: 100%;
++  height: 100%;
++  display: block;
++  object-fit: cover;
++}
++
++.seek-preview-time {
++  padding: 3px 10px;
++  border-radius: 999px;
++  background: rgba(14, 14, 16, 0.88);
++  border: 1px solid rgba(255, 255, 255, 0.16);
++  color: #ffffff;
++  font-size: 13px;
++  font-weight: 700;
++  font-variant-numeric: tabular-nums;
++  line-height: 1.25;
++  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
++}
++
++.seek-preview-spinner {
++  position: absolute;
++  width: 26px;
++  height: 26px;
++  border: 2.5px solid rgba(255, 255, 255, 0.22);
++  border-top-color: #ffffff;
++  border-radius: 50%;
++  animation: seek-preview-spin 0.75s linear infinite;
++}
++
++.seek-preview-spinner[hidden] {
++  display: none;
++}
++
++@keyframes seek-preview-spin {
++  to { transform: rotate(360deg); }
++}
+diff --git a/composeApp/src/desktopMain/resources/player-ui/controls.html b/composeApp/src/desktopMain/resources/player-ui/controls.html
+index bfd388da5..5601a9b89 100644
+--- a/composeApp/src/desktopMain/resources/player-ui/controls.html
++++ b/composeApp/src/desktopMain/resources/player-ui/controls.html
+@@ -262,6 +262,7 @@
+ 
+       <section class="progress" aria-label="Playback progress">
+         <section class="metadata" aria-label="Playback metadata">
++          <img class="metadata-logo" id="metadataLogo" alt="" hidden>
+           <div class="title" id="title"></div>
+           <div class="episode" id="episode" hidden></div>
+           <div class="meta-row">
+@@ -271,6 +272,13 @@
+           <div class="player-badges" id="playerBadges" hidden></div>
+         </section>
+         <div class="chapter-title" id="chapterTitle" hidden></div>
++        <div class="seek-preview-tooltip" id="seekPreviewTooltip" hidden>
++          <div class="seek-preview-thumb-container" id="seekPreviewThumbContainer" style="display:none">
++            <canvas id="seekPreviewCanvas" class="seek-preview-canvas" width="320" height="180"></canvas>
++            <div id="seekPreviewSpinner" class="seek-preview-spinner" hidden></div>
++          </div>
++          <div class="seek-preview-time" id="seekPreviewTime">00:00</div>
++        </div>
+         <input id="seek" class="scrub" type="range" min="0" max="1000" value="0" aria-label="Seek">
+         <div class="chapter-marks" id="chapterMarks" aria-hidden="true"></div>
+         <div class="time-row">
+diff --git a/composeApp/src/desktopMain/resources/player-ui/controls.js b/composeApp/src/desktopMain/resources/player-ui/controls.js
+index 78583f152..af192b291 100644
+--- a/composeApp/src/desktopMain/resources/player-ui/controls.js
++++ b/composeApp/src/desktopMain/resources/player-ui/controls.js
+@@ -29,6 +29,7 @@ const fullscreenButton = document.getElementById("fullscreenButton");
+ const externalPlayerButton = document.getElementById("externalPlayerButton");
+ const pipButton = document.getElementById("pipButton");
+ const fullscreenIcon = document.getElementById("fullscreenIcon");
++const metadataLogo = document.getElementById("metadataLogo");
+ const title = document.getElementById("title");
+ const episode = document.getElementById("episode");
+ const playbackMetadata = document.querySelector(".metadata");
+@@ -2635,7 +2636,7 @@ const syncSkipPromptPlacement = showSkip => {
+     skipPrompt.style.getPropertyValue("--skip-prompt-lift"),
+   ) || 0);
+   let targetLift = 0;
+-  if (showSkip && !state.isInPip && state.controlsVisible && (title.textContent || episode.textContent)) {
++  if (showSkip && !state.isInPip && state.controlsVisible && (title.textContent || episode.textContent || (metadataLogo && !metadataLogo.hidden))) {
+     const rootTop = root.getBoundingClientRect().top;
+     const metadataTop = playbackMetadata.getBoundingClientRect().top - rootTop;
+     const promptBottom = skipPrompt.offsetTop + skipPrompt.offsetHeight + currentLift;
+@@ -2828,7 +2829,7 @@ const renderChrome = () => {
+   if (state.pauseOverlayEnabled || showError) renderPauseMetadataOverlay(showOpening || showError);
+   syncParentalGuide(showOpening || showError);
+ 
+-  setTextContent(title, state.title || "");
++  renderMetadataTitleAndLogo();
+   setText(episode, state.episodeText);
+   setText(streamTitle, state.streamTitle);
+   setText(providerName, state.providerName);
+@@ -3827,6 +3828,9 @@ window.playerControls = nextState => {
+     showPlayerToast(state.notificationMessage);
+   }
+   if (!replayingParty) applyPartyControls(previousParty);
++  if (typeof syncSeekPreviewState === "function") {
++    syncSeekPreviewState(state);
++  }
+   if (state.showP2pConsent && activeModal !== "p2pConsent") {
+     openPlayerModal("p2pConsent");
+   } else if (!state.showP2pConsent && activeModal === "p2pConsent") {
+@@ -4650,6 +4654,343 @@ if (overlayDirtyBridge) {
+   if (document.fonts) document.fonts.addEventListener("loadingdone", markOverlayDirty);
+ }
+ 
++// ============================================================================
++// Player Controls Clearlogo (no text-to-logo flash)
++// ============================================================================
++let metadataLogoFailedUrl = "";
++let metadataLogoActiveUrl = "";
++
++function renderMetadataTitleAndLogo() {
++  const titleText = String(state.title || "");
++  setTextContent(title, titleText);
++
++  if (!metadataLogo) {
++    title.hidden = false;
++    return;
++  }
++
++  const logoUrl = String(state.pauseOverlayLogo || state.openingLogo || "").trim();
++  const canShowLogo = Boolean(logoUrl) && metadataLogoFailedUrl !== logoUrl;
++
++  if (!canShowLogo) {
++    if (metadataLogoActiveUrl) {
++      metadataLogoActiveUrl = "";
++      metadataLogo.removeAttribute("src");
++    }
++    metadataLogo.hidden = true;
++    title.hidden = false;
++    return;
++  }
++
++  if (metadataLogoActiveUrl !== logoUrl) {
++    metadataLogoActiveUrl = logoUrl;
++    metadataLogo.decoding = "async";
++    metadataLogo.onload = () => {
++      if (metadataLogoActiveUrl !== logoUrl) return;
++      metadataLogo.hidden = false;
++      title.hidden = true;
++    };
++    metadataLogo.onerror = () => {
++      if (metadataLogoActiveUrl !== logoUrl) return;
++      metadataLogoFailedUrl = logoUrl;
++      metadataLogo.hidden = true;
++      title.hidden = false;
++    };
++    metadataLogo.src = logoUrl;
++    if (metadataLogo.complete && metadataLogo.naturalWidth > 0) {
++      metadataLogo.hidden = false;
++      title.hidden = true;
++      return;
++    }
++  }
++
++  // Keep title hidden while logo loads to avoid a distracting text-to-logo flash.
++  metadataLogo.hidden = false;
++  title.hidden = true;
++}
++
++// ============================================================================
++// Seek Preview Thumbnails (Seekr.tv sprite sheets -> local libmpv fallback)
++// ============================================================================
++const seekPreviewTooltip = document.getElementById("seekPreviewTooltip");
++const seekPreviewThumbContainer = document.getElementById("seekPreviewThumbContainer");
++const seekPreviewCanvas = document.getElementById("seekPreviewCanvas");
++const seekPreviewTime = document.getElementById("seekPreviewTime");
++const seekPreviewSpinner = document.getElementById("seekPreviewSpinner");
++
++let seekPreviewsEnabled = true;
++let seekrStatus = "idle";
++let seekrCues = [];
++let seekrScale = 1.0;
++let seekrSheetImages = {};
++let localPreviewUrl = "";
++let localThumbCache = new Map();
++let localThumbDebounce = null;
++let localThumbAbort = null;
++let currentPreviewTargetMs = 0;
++
++function resetSeekPreviewCaches() {
++  seekrSheetImages = {};
++  localThumbCache.forEach(url => {
++    try { URL.revokeObjectURL(url); } catch (_) {}
++  });
++  localThumbCache.clear();
++  if (localThumbDebounce) {
++    clearTimeout(localThumbDebounce);
++    localThumbDebounce = null;
++  }
++  if (localThumbAbort) {
++    try { localThumbAbort.abort(); } catch (_) {}
++    localThumbAbort = null;
++  }
++}
++
++function preloadSeekrSheets(cues) {
++  if (!Array.isArray(cues) || cues.length === 0) return;
++  const uniqueUrls = [...new Set(cues.map(c => c.sheetUrl).filter(Boolean))].slice(0, 4);
++  uniqueUrls.forEach(url => {
++    if (seekrSheetImages[url]) return;
++    const img = new Image();
++    img.onload = () => {
++      if (seekPreviewTooltip && !seekPreviewTooltip.hidden) {
++        renderSeekPreview(currentPreviewTargetMs);
++      }
++    };
++    img.onerror = () => {
++      img._hasError = true;
++    };
++    img.src = url;
++    seekrSheetImages[url] = img;
++  });
++}
++
++function syncSeekPreviewState(nextState) {
++  if (!nextState) return;
++  const prevLocalUrl = localPreviewUrl;
++  const prevStatus = seekrStatus;
++  if (typeof nextState.seekPreviewsEnabled === "boolean") {
++    seekPreviewsEnabled = nextState.seekPreviewsEnabled;
++  }
++  if (typeof nextState.seekrStatus === "string") {
++    seekrStatus = nextState.seekrStatus;
++  }
++  if (typeof nextState.seekrScale === "number" && nextState.seekrScale > 0) {
++    seekrScale = nextState.seekrScale;
++  }
++  if (typeof nextState.localPreviewUrl === "string") {
++    localPreviewUrl = nextState.localPreviewUrl;
++  }
++  if (prevLocalUrl && prevLocalUrl !== localPreviewUrl) {
++    resetSeekPreviewCaches();
++  }
++  if (Array.isArray(nextState.seekrCues)) {
++    const changed = nextState.seekrCues.length !== seekrCues.length ||
++      (nextState.seekrCues[0] && (!seekrCues[0] || nextState.seekrCues[0].sheetUrl !== seekrCues[0].sheetUrl));
++    seekrCues = nextState.seekrCues;
++    if (changed && seekrCues.length > 0) {
++      preloadSeekrSheets(seekrCues);
++    }
++  }
++  if (seekPreviewTooltip && !seekPreviewTooltip.hidden && (prevStatus !== seekrStatus || prevLocalUrl !== localPreviewUrl)) {
++    renderSeekPreview(currentPreviewTargetMs);
++  }
++}
++
++function showSeekPreviewSpinner() {
++  if (seekPreviewSpinner) seekPreviewSpinner.hidden = false;
++}
++
++function hideSeekPreviewSpinner() {
++  if (seekPreviewSpinner) seekPreviewSpinner.hidden = true;
++}
++
++function drawImageToSeekCanvas(img, sx, sy, sw, sh) {
++  if (!seekPreviewCanvas) return;
++  const ctx = seekPreviewCanvas.getContext("2d");
++  ctx.clearRect(0, 0, seekPreviewCanvas.width, seekPreviewCanvas.height);
++  if (sw > 0 && sh > 0) {
++    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, seekPreviewCanvas.width, seekPreviewCanvas.height);
++  } else {
++    ctx.drawImage(img, 0, 0, seekPreviewCanvas.width, seekPreviewCanvas.height);
++  }
++  seekPreviewCanvas.hidden = false;
++}
++
++function requestLocalSeekThumb(targetMs) {
++  if (!localPreviewUrl) {
++    if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "none";
++    hideSeekPreviewSpinner();
++    return;
++  }
++
++  const bucketMs = Math.round(targetMs / 5000) * 5000;
++  const cachedBlobUrl = localThumbCache.get(bucketMs);
++  if (cachedBlobUrl) {
++    const cachedImg = new Image();
++    cachedImg.onload = () => {
++      if (Math.round(currentPreviewTargetMs / 5000) * 5000 !== bucketMs) return;
++      drawImageToSeekCanvas(cachedImg, 0, 0, 0, 0);
++      if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
++      hideSeekPreviewSpinner();
++    };
++    cachedImg.src = cachedBlobUrl;
++    return;
++  }
++
++  if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
++  showSeekPreviewSpinner();
++
++  if (localThumbDebounce) clearTimeout(localThumbDebounce);
++  localThumbDebounce = setTimeout(async () => {
++    if (localThumbAbort) {
++      try { localThumbAbort.abort(); } catch (_) {}
++    }
++    const controller = new AbortController();
++    localThumbAbort = controller;
++    try {
++      const url = `${localPreviewUrl}&ms=${encodeURIComponent(String(bucketMs))}`;
++      const res = await fetch(url, { signal: controller.signal });
++      if (!res.ok || res.status === 204) {
++        if (Math.round(currentPreviewTargetMs / 5000) * 5000 === bucketMs) {
++          hideSeekPreviewSpinner();
++        }
++        return;
++      }
++      const blob = await res.blob();
++      const blobUrl = URL.createObjectURL(blob);
++      if (localThumbCache.size >= 120) {
++        const oldestKey = localThumbCache.keys().next().value;
++        const oldestUrl = localThumbCache.get(oldestKey);
++        localThumbCache.delete(oldestKey);
++        if (oldestUrl) {
++          try { URL.revokeObjectURL(oldestUrl); } catch (_) {}
++        }
++      }
++      localThumbCache.set(bucketMs, blobUrl);
++
++      const img = new Image();
++      img.onload = () => {
++        if (Math.round(currentPreviewTargetMs / 5000) * 5000 !== bucketMs) return;
++        drawImageToSeekCanvas(img, 0, 0, 0, 0);
++        if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
++        hideSeekPreviewSpinner();
++      };
++      img.onerror = () => {
++        if (Math.round(currentPreviewTargetMs / 5000) * 5000 === bucketMs) {
++          hideSeekPreviewSpinner();
++        }
++      };
++      img.src = blobUrl;
++    } catch (_) {
++      // Aborted or unavailable; keep UI quiet
++    }
++  }, 110);
++}
++
++function renderSeekPreview(targetMs) {
++  currentPreviewTargetMs = targetMs;
++
++  if (!seekPreviewsEnabled) {
++    if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "none";
++    hideSeekPreviewSpinner();
++    return;
++  }
++
++  // 1. Seekr.tv sprite sheets when available
++  if (seekrStatus === "ready" && seekrCues.length > 0) {
++    const sourceMs = Math.round(targetMs / (seekrScale || 1.0));
++    let cue = seekrCues.find(c => sourceMs >= c.startMs && sourceMs <= c.endMs);
++    if (!cue) {
++      let minDiff = Infinity;
++      for (let i = 0; i < seekrCues.length; i++) {
++        const diff = Math.abs(seekrCues[i].startMs - sourceMs);
++        if (diff < minDiff) {
++          minDiff = diff;
++          cue = seekrCues[i];
++        }
++      }
++    }
++    if (cue) {
++      let sheetImg = seekrSheetImages[cue.sheetUrl];
++      if (!sheetImg) {
++        sheetImg = new Image();
++        sheetImg.onload = () => {
++          if (seekPreviewTooltip && !seekPreviewTooltip.hidden) {
++            renderSeekPreview(currentPreviewTargetMs);
++          }
++        };
++        sheetImg.onerror = () => {
++          sheetImg._hasError = true;
++          if (seekPreviewTooltip && !seekPreviewTooltip.hidden) {
++            renderSeekPreview(currentPreviewTargetMs);
++          }
++        };
++        sheetImg.src = cue.sheetUrl;
++        seekrSheetImages[cue.sheetUrl] = sheetImg;
++      }
++      if (sheetImg.complete && !sheetImg._hasError && sheetImg.naturalWidth > 0) {
++        drawImageToSeekCanvas(sheetImg, cue.x, cue.y, cue.w, cue.h);
++        if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
++        hideSeekPreviewSpinner();
++        return;
++      }
++      if (!sheetImg.complete && !sheetImg._hasError) {
++        if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
++        showSeekPreviewSpinner();
++        return;
++      }
++    }
++  }
++
++  // 2. Actively querying Seekr metadata
++  if (seekrStatus === "loading") {
++    if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
++    showSeekPreviewSpinner();
++    return;
++  }
++
++  // 3. Fallback: local libmpv frame generation
++  requestLocalSeekThumb(targetMs);
++}
++
++if (seek && seekPreviewTooltip) {
++  seek.addEventListener("pointermove", e => {
++    const durationMs = Math.max(0, Number(state.durationMs) || 0);
++    if (durationMs <= 0) return;
++    const rect = seek.getBoundingClientRect();
++    if (rect.width <= 0) return;
++    const posFraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
++    const targetMs = Math.round(posFraction * durationMs);
++
++    const halfWidth = 170;
++    const clampedX = Math.max(halfWidth + 12, Math.min(window.innerWidth - halfWidth - 12, e.clientX));
++    seekPreviewTooltip.style.left = `${clampedX}px`;
++    if (seekPreviewTime) seekPreviewTime.textContent = formatTime(targetMs);
++    seekPreviewTooltip.hidden = false;
++    seekPreviewTooltip.classList.add("visible");
++
++    renderSeekPreview(targetMs);
++  });
++
++  seek.addEventListener("pointerleave", () => {
++    seekPreviewTooltip.classList.remove("visible");
++    hideSeekPreviewSpinner();
++    if (localThumbDebounce) {
++      clearTimeout(localThumbDebounce);
++      localThumbDebounce = null;
++    }
++    if (localThumbAbort) {
++      try { localThumbAbort.abort(); } catch (_) {}
++      localThumbAbort = null;
++    }
++    window.setTimeout(() => {
++      if (!seekPreviewTooltip.classList.contains("visible")) {
++        seekPreviewTooltip.hidden = true;
++      }
++    }, 140);
++  });
++}
++
+ setProgress(0, 0, 0);
+ focusShortcutRoot();
+ render();
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.ios.kt
+new file mode 100644
+index 000000000..4c9392a79
+--- /dev/null
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/settings/SeekPreviewSettingsStorage.ios.kt
+@@ -0,0 +1,15 @@
++package com.nuvio.app.features.settings
++
++internal actual object SeekPreviewSettingsPlatform {
++    actual val isSupported: Boolean = false
++}
++
++internal actual object SeekPreviewSettingsStorage {
++    actual fun loadEnabled(): Boolean? = false
++
++    actual fun saveEnabled(enabled: Boolean) = Unit
++
++    actual fun loadSeekrApiKey(): String? = null
++
++    actual fun saveSeekrApiKey(apiKey: String) = Unit
++}

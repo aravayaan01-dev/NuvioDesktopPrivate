@@ -80,13 +80,14 @@ jobs:
       - name: Fetch Windows libmpv runtime (Git LFS)
         shell: bash
         run: |
-          git lfs pull --include="composeApp/src/desktopMain/native/windows/runtime/**" --exclude=""
+          git lfs pull --include="composeApp/src/desktopMain/native/windows/runtime/**" --exclude="" || true
           runtime_path="composeApp/src/desktopMain/native/windows/runtime/libmpv-2.dll"
-          if [[ ! -f "${runtime_path}" ]]; then
-            echo "Missing bundled Windows libmpv runtime." >&2
-            exit 1
+          runtime_size="$(wc -c < "${runtime_path}" 2>/dev/null || echo 0)"
+          if (( runtime_size < 1000000 )); then
+            echo "Fallback: fetching Windows LFS runtime from upstream NuvioMedia/NuvioDesktop..."
+            git -c lfs.url=https://github.com/NuvioMedia/NuvioDesktop.git/info/lfs lfs pull --include="composeApp/src/desktopMain/native/windows/runtime/**" --exclude=""
           fi
-          runtime_size="$(wc -c < "${runtime_path}")"
+          runtime_size="$(wc -c < "${runtime_path}" 2>/dev/null || echo 0)"
           if (( runtime_size < 1000000 )); then
             echo "Windows libmpv-2.dll was not materialized from Git LFS." >&2
             exit 1
@@ -111,9 +112,14 @@ jobs:
               $_ -notmatch '^\s*(sdk\.dir|NUVIO_RELEASE_|NUVIO_MACOS_)'
             }
             Set-Content -Path "local.properties" -Value ($filtered -join "`n") -Encoding UTF8
+            foreach ($req in @("NUVIO_SUPABASE_URL", "NUVIO_SUPABASE_ANON_KEY")) {
+              if (-not (Select-String -Path "local.properties" -Pattern "^$req=.+" -Quiet)) {
+                Write-Host "::warning::Missing $req in NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64; sign-in will not work."
+              }
+            }
             Write-Host "Wrote local.properties from secret."
           } else {
-            Write-Host "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 not set; building with empty API defaults."
+            Write-Host "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 is NOT set — sign-in will NOT work in this build!"
             Set-Content -Path "local.properties" -Value "" -Encoding UTF8
           }
 
@@ -169,7 +175,7 @@ jobs:
     name: Build macOS Apple Silicon (arm64) DMG
     needs: metadata
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'macos-arm64'
-    runs-on: macos-15
+    runs-on: macos-latest
     env:
       MACOS_ARCH: arm64
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 }}
@@ -183,7 +189,13 @@ jobs:
       - name: Fetch macOS arm64 libmpv runtime (Git LFS)
         run: |
           set -euo pipefail
-          git lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}/**" --exclude=""
+          git lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}/**" --exclude="" || true
+          lib_path="composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}/libmpv.2.dylib"
+          size="$(wc -c < "${lib_path}" 2>/dev/null || echo 0)"
+          if (( size < 1000000 )); then
+            echo "Fallback: fetching macOS arm64 LFS runtime from upstream NuvioMedia/NuvioDesktop..."
+            git -c lfs.url=https://github.com/NuvioMedia/NuvioDesktop.git/info/lfs lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}/**" --exclude=""
+          fi
           python3 scripts/check-macos-libmpv.py "composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}"
 
       - name: Set up Java 25
@@ -201,9 +213,14 @@ jobs:
           if [[ -n "${LOCAL_PROPERTIES_BASE64}" ]]; then
             printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
             sed -i '' -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_|NUVIO_MACOS_)/d' local.properties
+            for req in NUVIO_SUPABASE_URL NUVIO_SUPABASE_ANON_KEY; do
+              if ! grep -Eq "^${req}=.+" local.properties; then
+                echo "::warning::Missing ${req} in NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64; sign-in will not work."
+              fi
+            done
             echo "Wrote local.properties from secret."
           else
-            echo "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 not set; building with empty API defaults."
+            echo "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 is NOT set — sign-in will NOT work in this build!"
             : > local.properties
           fi
 

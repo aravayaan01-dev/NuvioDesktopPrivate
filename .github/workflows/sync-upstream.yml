@@ -1,0 +1,110 @@
+name: Sync Upstream NuvioDesktop Updates
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_build:
+        description: Trigger Windows + macOS build even if upstream version number did not change
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: sync-upstream-nuvio-desktop
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: https://github.com/NuvioMedia/NuvioDesktop.git
+  UPSTREAM_BRANCH: Dev
+
+jobs:
+  sync:
+    name: Sync NuvioMedia/NuvioDesktop + reapply custom features
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out Dev
+        uses: actions/checkout@v4
+        with:
+          ref: Dev
+          fetch-depth: 0
+          lfs: false
+
+      - name: Fetch upstream and reapply custom patch
+        id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_BUILD: ${{ inputs.force_build == true }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          old_sha="$(cat .github/upstream-base-sha 2>/dev/null | tr -d '[:space:]' || true)"
+          old_version="$(grep -E '^VERSION_NAME=' composeApp/Configuration/DesktopVersion.properties | cut -d'=' -f2- | tr -d '\r' | xargs)"
+
+          git remote add upstream "${UPSTREAM_REPO}" 2>/dev/null || git remote set-url upstream "${UPSTREAM_REPO}"
+          GIT_LFS_SKIP_SMUDGE=1 git fetch --no-tags --depth=1 upstream "${UPSTREAM_BRANCH}"
+          new_sha="$(git rev-parse FETCH_HEAD)"
+
+          echo "Current base=${old_sha} (${old_version}), upstream=${new_sha}"
+          if [[ "${new_sha}" == "${old_sha}" ]]; then
+            echo "Already up to date with upstream ${UPSTREAM_BRANCH}."
+            if [[ "${FORCE_BUILD}" == "true" ]]; then
+              gh workflow run private-desktop-build.yml --ref Dev --field target=all --field publish_release=true
+              echo "Triggered manual rebuild."
+            fi
+            exit 0
+          fi
+
+          # Preserve our fork workflows and patch metadata so GITHUB_TOKEN never touches .github/workflows/
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "${tmp_dir}"' EXIT
+          cp -a .github/workflows "${tmp_dir}/workflows"
+          cp -a .github/patches "${tmp_dir}/patches"
+
+          # Replace working tree cleanly with upstream/Dev, restoring our workflows & patch
+          git rm -rf --quiet .
+          GIT_LFS_SKIP_SMUDGE=1 git checkout FETCH_HEAD -- .
+          rm -rf .github/workflows .github/patches
+          mkdir -p .github
+          cp -a "${tmp_dir}/workflows" .github/workflows
+          cp -a "${tmp_dir}/patches" .github/patches
+
+          # Reapply custom features (Seekr + local libmpv previews + player clearlogo)
+          if ! git apply --whitespace=nowarn .github/patches/nuvio-custom-features.patch; then
+            echo "::error::Custom patch conflicted with upstream ${new_sha}; leaving Dev unchanged."
+            git reset --hard HEAD
+            git clean -fd
+            gh issue create \
+              --title "Upstream sync conflict (${new_sha:0:8})" \
+              --body "Automated sync from \`${UPSTREAM_REPO}\` (${UPSTREAM_BRANCH}) at \`${new_sha}\` conflicted with \`.github/patches/nuvio-custom-features.patch\`. \`Dev\` was left untouched so your working build stays safe." || true
+            exit 1
+          fi
+
+          printf '%s' "${new_sha}" > .github/upstream-base-sha
+          new_version="$(grep -E '^VERSION_NAME=' composeApp/Configuration/DesktopVersion.properties | cut -d'=' -f2- | tr -d '\r' | xargs)"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No file changes after applying patch."
+            exit 0
+          fi
+
+          git commit -m "chore(sync): upstream NuvioDesktop ${new_version} (${new_sha:0:8}) + custom features"
+          git push origin HEAD:Dev
+
+          # GITHUB_TOKEN pushes do not trigger on: push workflows, so dispatch the build when version bumps (or forced)
+          if [[ "${new_version}" != "${old_version}" || "${FORCE_BUILD}" == "true" ]]; then
+            gh workflow run private-desktop-build.yml --ref Dev --field target=all --field publish_release=true
+            echo "Triggered private-desktop-build.yml for ${new_version}."
+          else
+            echo "Synced upstream commit ${new_sha:0:8} (version still ${new_version}; skipping installer rebuild until version bumps)."
+          fi
