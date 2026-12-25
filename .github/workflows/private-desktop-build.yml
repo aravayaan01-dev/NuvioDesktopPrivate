@@ -1,0 +1,276 @@
+name: Build Private Nuvio Desktop (Windows + macOS arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Which installer(s) to build
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - windows
+          - macos-arm64
+      publish_release:
+        description: Also attach built installers to a GitHub Release on this private repo
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: private-desktop-build-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  WEBVIEW2_VERSION: "1.0.4078.44"
+
+jobs:
+  metadata:
+    name: Read version metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Parse DesktopVersion.properties
+        id: meta
+        run: |
+          set -euo pipefail
+          version="$(grep -E '^VERSION_NAME=' composeApp/Configuration/DesktopVersion.properties | cut -d'=' -f2- | tr -d '\r' | xargs)"
+          if [[ -z "${version}" ]]; then
+            echo "Missing VERSION_NAME in composeApp/Configuration/DesktopVersion.properties" >&2
+            exit 1
+          fi
+          prerelease="false"
+          if [[ "${version}" == *-* ]]; then
+            prerelease="true"
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "tag=v${version}-custom" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved version=${version}, tag=v${version}-custom"
+
+  windows:
+    name: Build Windows x64 MSI
+    needs: metadata
+    if: inputs.target == 'all' || inputs.target == 'windows'
+    runs-on: windows-2022
+    env:
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Fetch Windows libmpv runtime (Git LFS)
+        shell: bash
+        run: |
+          git lfs pull --include="composeApp/src/desktopMain/native/windows/runtime/**" --exclude=""
+          runtime_path="composeApp/src/desktopMain/native/windows/runtime/libmpv-2.dll"
+          if [[ ! -f "${runtime_path}" ]]; then
+            echo "Missing bundled Windows libmpv runtime." >&2
+            exit 1
+          fi
+          runtime_size="$(wc -c < "${runtime_path}")"
+          if (( runtime_size < 1000000 )); then
+            echo "Windows libmpv-2.dll was not materialized from Git LFS." >&2
+            exit 1
+          fi
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure local.properties
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [string]::IsNullOrWhiteSpace($env:LOCAL_PROPERTIES_BASE64)) {
+            $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:LOCAL_PROPERTIES_BASE64.Trim()))
+            $filtered = ($decoded -split "`r?`n") | Where-Object {
+              $_ -notmatch '^\s*(sdk\.dir|NUVIO_RELEASE_|NUVIO_MACOS_)'
+            }
+            Set-Content -Path "local.properties" -Value ($filtered -join "`n") -Encoding UTF8
+            Write-Host "Wrote local.properties from secret."
+          } else {
+            Write-Host "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 not set; building with empty API defaults."
+            Set-Content -Path "local.properties" -Value "" -Encoding UTF8
+          }
+
+      - name: Install WebView2 SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          nuget install Microsoft.Web.WebView2 `
+            -Version $env:WEBVIEW2_VERSION `
+            -OutputDirectory "$env:RUNNER_TEMP\nuget" `
+            -DirectDownload `
+            -NonInteractive `
+            -NoCache
+          $webView2Root = Join-Path $env:RUNNER_TEMP "nuget\Microsoft.Web.WebView2.$env:WEBVIEW2_VERSION"
+          $loaderLibrary = Join-Path $webView2Root "build\native\x64\WebView2Loader.dll.lib"
+          if (-not (Test-Path $loaderLibrary)) {
+            throw "WebView2Loader.dll.lib not found at $loaderLibrary"
+          }
+          "WEBVIEW2_ROOT=$webView2Root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build Windows Release MSI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\gradlew.bat `
+            :composeApp:packageReleaseMsi `
+            "-Pnuvio.webview2.dir=$env:WEBVIEW2_ROOT" `
+            "-Pcompose.desktop.packaging.checkJdkVendor=false" `
+            --no-configuration-cache `
+            --no-daemon `
+            --stacktrace
+
+      - name: Verify MSI exists
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msiPath = "composeApp\build\compose\release-msis\Nuvio-Windows-x64-$env:RELEASE_VERSION.msi"
+          if (-not (Test-Path $msiPath)) {
+            throw "Expected MSI not found at $msiPath"
+          }
+          Get-Item $msiPath | Format-List Name, Length
+
+      - name: Upload Windows MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-desktop-${{ needs.metadata.outputs.version }}-windows-x64
+          path: composeApp/build/compose/release-msis/Nuvio-Windows-x64-${{ needs.metadata.outputs.version }}.msi
+          retention-days: 30
+
+  macos_arm64:
+    name: Build macOS Apple Silicon (arm64) DMG
+    needs: metadata
+    if: inputs.target == 'all' || inputs.target == 'macos-arm64'
+    runs-on: macos-15
+    env:
+      MACOS_ARCH: arm64
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Fetch macOS arm64 libmpv runtime (Git LFS)
+        run: |
+          set -euo pipefail
+          git lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}/**" --exclude=""
+          python3 scripts/check-macos-libmpv.py "composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}"
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure local.properties
+        run: |
+          set -euo pipefail
+          if [[ -n "${LOCAL_PROPERTIES_BASE64}" ]]; then
+            printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+            sed -i '' -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_|NUVIO_MACOS_)/d' local.properties
+            echo "Wrote local.properties from secret."
+          else
+            echo "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 not set; building with empty API defaults."
+            : > local.properties
+          fi
+
+      - name: Build unsigned macOS arm64 DMG
+        env:
+          NUVIO_MACOS_NOTARY_KEYCHAIN_PROFILE: ""
+          NUVIO_MACOS_SIGNING_IDENTITY: ""
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            :composeApp:packageReleaseDmg \
+            "-Pnuvio.macos.arch=${MACOS_ARCH}" \
+            "-Pcompose.desktop.packaging.checkJdkVendor=false" \
+            --no-configuration-cache \
+            --no-daemon \
+            --stacktrace
+
+      - name: Verify DMG exists
+        env:
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          dmg_path="composeApp/build/compose/release-dmgs/Nuvio-macOS-${MACOS_ARCH}-${RELEASE_VERSION}.dmg"
+          if [[ ! -f "${dmg_path}" ]]; then
+            echo "Expected DMG not found at ${dmg_path}" >&2
+            exit 1
+          fi
+          ls -lh "${dmg_path}"
+
+      - name: Upload macOS arm64 DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-desktop-${{ needs.metadata.outputs.version }}-macos-arm64
+          path: composeApp/build/compose/release-dmgs/Nuvio-macOS-arm64-${{ needs.metadata.outputs.version }}.dmg
+          retention-days: 30
+
+  publish_release:
+    name: Publish private GitHub Release
+    needs: [metadata, windows, macos_arm64]
+    if: always() && inputs.publish_release == true && (needs.windows.result == 'success' || needs.macos_arm64.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Create or update private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.metadata.outputs.tag }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          IS_PRERELEASE: ${{ needs.metadata.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release-artifacts/*)
+          if (( ${#files[@]} == 0 )); then
+            echo "No installer files found to publish." >&2
+            exit 1
+          fi
+          notes="Private Nuvio Desktop ${VERSION} build with Seek Previews (Seekr.tv + local libmpv fallback) and player clearlogo."
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${files[@]}" --clobber --repo "${GITHUB_REPOSITORY}"
+            gh release edit "${TAG}" --notes "${notes}" --repo "${GITHUB_REPOSITORY}"
+          else
+            args=(release create "${TAG}" "${files[@]}" --title "Nuvio ${VERSION} (Custom)" --notes "${notes}" --repo "${GITHUB_REPOSITORY}")
+            if [[ "${IS_PRERELEASE}" == "true" ]]; then
+              args+=(--prerelease)
+            fi
+            gh "${args[@]}"
+          fi
