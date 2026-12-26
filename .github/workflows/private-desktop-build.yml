@@ -175,7 +175,7 @@ jobs:
     name: Build macOS Apple Silicon (arm64) DMG
     needs: metadata
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'macos-arm64'
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       MACOS_ARCH: arm64
       LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 }}
@@ -257,10 +257,96 @@ jobs:
           path: composeApp/build/compose/release-dmgs/Nuvio-macOS-arm64-${{ needs.metadata.outputs.version }}.dmg
           retention-days: 30
 
+  macos_intel:
+    name: Build macOS x86_64 DMG (Rosetta 2 compatible)
+    needs: metadata
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'macos-arm64'
+    runs-on: macos-15-intel
+    env:
+      MACOS_ARCH: x86_64
+      LOCAL_PROPERTIES_BASE64: ${{ secrets.NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - name: Fetch macOS x86_64 libmpv runtime (Git LFS)
+        run: |
+          set -euo pipefail
+          git lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}/**" --exclude="" || true
+          lib_path="composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}/libmpv.2.dylib"
+          size="$(wc -c < "${lib_path}" 2>/dev/null || echo 0)"
+          if (( size < 1000000 )); then
+            echo "Fallback: fetching macOS x86_64 LFS runtime from upstream NuvioMedia/NuvioDesktop..."
+            git -c lfs.url=https://github.com/NuvioMedia/NuvioDesktop.git/info/lfs lfs pull --include="composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}/**" --exclude=""
+          fi
+          python3 scripts/check-macos-libmpv.py "composeApp/src/desktopMain/native/macos/runtime/${MACOS_ARCH}"
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure local.properties
+        run: |
+          set -euo pipefail
+          if [[ -n "${LOCAL_PROPERTIES_BASE64}" ]]; then
+            printf '%s' "${LOCAL_PROPERTIES_BASE64}" | base64 --decode > local.properties
+            sed -i '' -E '/^[[:space:]]*(sdk\.dir|NUVIO_RELEASE_|NUVIO_MACOS_)/d' local.properties
+            for req in NUVIO_SUPABASE_URL NUVIO_SUPABASE_ANON_KEY; do
+              if ! grep -Eq "^${req}=.+" local.properties; then
+                echo "::warning::Missing ${req} in NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64; sign-in will not work."
+              fi
+            done
+            echo "Wrote local.properties from secret."
+          else
+            echo "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 is NOT set — sign-in will NOT work in this build!"
+            : > local.properties
+          fi
+
+      - name: Build unsigned macOS x86_64 DMG
+        env:
+          NUVIO_MACOS_NOTARY_KEYCHAIN_PROFILE: ""
+          NUVIO_MACOS_SIGNING_IDENTITY: ""
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            :composeApp:packageReleaseDmg \
+            "-Pnuvio.macos.arch=${MACOS_ARCH}" \
+            "-Pcompose.desktop.packaging.checkJdkVendor=false" \
+            --no-configuration-cache \
+            --no-daemon \
+            --stacktrace
+
+      - name: Verify DMG exists
+        env:
+          RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          dmg_path="composeApp/build/compose/release-dmgs/Nuvio-macOS-${MACOS_ARCH}-${RELEASE_VERSION}.dmg"
+          if [[ ! -f "${dmg_path}" ]]; then
+            echo "Expected DMG not found at ${dmg_path}" >&2
+            exit 1
+          fi
+          ls -lh "${dmg_path}"
+
+      - name: Upload macOS x86_64 DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuvio-desktop-${{ needs.metadata.outputs.version }}-macos-x86_64
+          path: composeApp/build/compose/release-dmgs/Nuvio-macOS-x86_64-${{ needs.metadata.outputs.version }}.dmg
+          retention-days: 30
+
   publish_release:
     name: Publish private GitHub Release
-    needs: [metadata, windows, macos_arm64]
-    if: always() && (github.event_name == 'push' || inputs.publish_release == true) && (needs.windows.result == 'success' || needs.macos_arm64.result == 'success')
+    needs: [metadata, windows, macos_arm64, macos_intel]
+    if: always() && (github.event_name == 'push' || inputs.publish_release == true) && (needs.windows.result == 'success' || needs.macos_arm64.result == 'success' || needs.macos_intel.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Download built installers
