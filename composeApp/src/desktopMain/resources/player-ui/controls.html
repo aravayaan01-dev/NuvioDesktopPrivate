@@ -476,9 +476,12 @@
           </div>
           <div class="panel-context" id="sourceContextLabel"></div>
           <div class="source-search-wrap">
-            <input class="source-search-input" id="sourceSearchInput" type="search" placeholder="Search streams (4K, DV, HEVC, language, addon...)" autocomplete="off" spellcheck="false">
+            <input class="source-search-input" id="sourceSearchInput" type="search" placeholder="Search streams..." autocomplete="off" spellcheck="false">
+            <button class="panel-button source-toolbar-btn" id="sourceFiltersToggleButton" type="button">Filters</button>
+            <button class="panel-button source-toolbar-btn" id="sourceSortToggleButton" type="button">Sort</button>
           </div>
-          <div class="filter-row source-smart-filters" id="sourceSmartFilterList"></div>
+          <div class="source-popover" id="sourceFiltersPopover" hidden></div>
+          <div class="source-popover" id="sourceSortPopover" hidden></div>
           <div class="filter-row" id="sourceFilterList"></div>
           <div class="track-list" id="sourceList"></div>
         </div>

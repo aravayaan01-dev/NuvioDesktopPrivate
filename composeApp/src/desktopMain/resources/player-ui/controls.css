@@ -3331,12 +3331,16 @@ button:disabled {
   gap: 14px;
   padding: 10px;
   border-radius: 16px;
-  background: var(--theme-surface-card);
+  background: rgba(255, 255, 255, .06);
+  border: 1px solid rgba(255, 255, 255, .10);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
 }
 
 .track-row.episode-row.selected {
-  border: 2px solid var(--theme-focus);
-  background: var(--theme-surface-card);
+  border: 1.5px solid color-mix(in srgb, var(--theme-accent) 65%, transparent);
+  background: color-mix(in srgb, var(--theme-accent) 16%, rgba(255, 255, 255, .06));
   color: var(--theme-text-primary);
 }
 
@@ -4046,13 +4050,17 @@ svg {
   to { transform: rotate(360deg); }
 }
 
-/* Sources panel search, smart filter chips, and heavy-stream badge */
+/* Sources panel compact search, Filters/Sort popovers, and heavy-stream badge */
 .source-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 0 0 8px;
 }
 
 .source-search-input {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   height: 36px;
   padding: 0 12px;
   border-radius: 10px;
@@ -4074,8 +4082,34 @@ svg {
   background: rgba(255, 255, 255, .10);
 }
 
-.source-smart-filters {
-  margin-bottom: 4px;
+.source-toolbar-btn {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.source-toolbar-btn.active {
+  border-color: color-mix(in srgb, var(--theme-accent) 65%, transparent);
+  background: color-mix(in srgb, var(--theme-accent) 22%, rgba(255, 255, 255, .06));
+  color: #fff;
+}
+
+.source-popover {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(14, 16, 22, .78);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.source-popover[hidden] {
+  display: none;
 }
 
 .status-chip.heavy-chip {

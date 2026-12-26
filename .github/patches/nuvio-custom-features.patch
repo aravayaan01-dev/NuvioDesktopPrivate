@@ -20,6 +20,22 @@ index 000000000..7960c7689
 +    actual fun loadSeekrApiKey(): String? = null
 +    actual fun saveSeekrApiKey(apiKey: String) = Unit
 +}
+diff --git a/composeApp/src/androidMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.android.kt b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.android.kt
+new file mode 100644
+index 000000000..3ddf91170
+--- /dev/null
++++ b/composeApp/src/androidMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.android.kt
+@@ -0,0 +1,10 @@
++package com.nuvio.app.features.streams
++
++internal actual object StreamConnectionFitPlatform {
++    actual val isSupported: Boolean = false
++    actual fun loadMode(): String? = null
++    actual fun saveMode(modeName: String) = Unit
++    actual fun loadSpeedMbps(): Double? = null
++    actual fun saveSpeedMbps(mbps: Double) = Unit
++    actual suspend fun measureSpeedMbps(): Double? = null
++}
 diff --git a/composeApp/src/commonMain/composeResources/values/strings.xml b/composeApp/src/commonMain/composeResources/values/strings.xml
 index 70d606809..6714a7c42 100644
 --- a/composeApp/src/commonMain/composeResources/values/strings.xml
@@ -533,6 +549,636 @@ index 000000000..92e63d4b3
 +    fun loadSeekrApiKey(): String?
 +    fun saveSeekrApiKey(apiKey: String)
 +}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/StreamConnectionFitSettingsDialog.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/StreamConnectionFitSettingsDialog.kt
+new file mode 100644
+index 000000000..647307c3f
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/settings/StreamConnectionFitSettingsDialog.kt
+@@ -0,0 +1,171 @@
++package com.nuvio.app.features.settings
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.ExperimentalLayoutApi
++import androidx.compose.foundation.layout.FlowRow
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.FilterChip
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.RadioButton
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import com.nuvio.app.features.streams.HeavyStreamMode
++import com.nuvio.app.features.streams.StreamConnectionFitPlatform
++import com.nuvio.app.features.streams.StreamConnectionFitRepository
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
++import nuvio.composeapp.generated.resources.Res
++import nuvio.composeapp.generated.resources.action_cancel
++import nuvio.composeapp.generated.resources.action_save
++import org.jetbrains.compose.resources.stringResource
++import kotlin.math.roundToInt
++
++@OptIn(ExperimentalLayoutApi::class)
++@Composable
++internal fun StreamConnectionFitSettingsDialog(
++    onDismiss: () -> Unit,
++) {
++    val scope = rememberCoroutineScope()
++    val currentState by StreamConnectionFitRepository.state.collectAsStateWithLifecycle()
++
++    var modeDraft by remember(currentState.mode) { mutableStateOf(currentState.mode) }
++    var mbpsText by remember(currentState.connectionMbps) {
++        mutableStateOf(currentState.connectionMbps.roundToInt().toString())
++    }
++    val mutedStatusColor = MaterialTheme.colorScheme.onSurfaceVariant
++    var testing by remember { mutableStateOf(false) }
++    var statusText by remember { mutableStateOf<String?>(null) }
++    var statusColor by remember { mutableStateOf(Color(0xFF4ADE80)) }
++
++    AlertDialog(
++        onDismissRequest = onDismiss,
++        title = { Text("Connection & heavy streams") },
++        text = {
++            Column(
++                modifier = Modifier.fillMaxWidth(),
++                verticalArrangement = Arrangement.spacedBy(10.dp),
++            ) {
++                Text(
++                    text = "Streams whose average bitrate exceeds your connection (with 1.5x headroom) are treated as too heavy.",
++                    style = MaterialTheme.typography.bodySmall,
++                    color = MaterialTheme.colorScheme.onSurfaceVariant,
++                )
++
++                HeavyStreamMode.entries.forEach { option ->
++                    Row(
++                        modifier = Modifier.fillMaxWidth(),
++                        verticalAlignment = Alignment.CenterVertically,
++                    ) {
++                        RadioButton(
++                            selected = modeDraft == option,
++                            onClick = { modeDraft = option },
++                        )
++                        Text(
++                            text = option.label,
++                            style = MaterialTheme.typography.bodyMedium,
++                        )
++                    }
++                }
++
++                OutlinedTextField(
++                    value = mbpsText,
++                    onValueChange = { raw ->
++                        mbpsText = raw.filter { it.isDigit() || it == '.' }.take(6)
++                        statusText = null
++                    },
++                    label = { Text("Connection speed (Mbps)") },
++                    singleLine = true,
++                    modifier = Modifier.fillMaxWidth(),
++                )
++
++                FlowRow(
++                    horizontalArrangement = Arrangement.spacedBy(6.dp),
++                ) {
++                    listOf(10, 25, 50, 100, 250).forEach { preset ->
++                        FilterChip(
++                            selected = mbpsText.toDoubleOrNull()?.roundToInt() == preset,
++                            onClick = { mbpsText = preset.toString() },
++                            label = { Text("$preset Mbps") },
++                        )
++                    }
++                }
++
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.SpaceBetween,
++                    verticalAlignment = Alignment.CenterVertically,
++                ) {
++                    OutlinedButton(
++                        enabled = !testing,
++                        onClick = {
++                            testing = true
++                            statusColor = mutedStatusColor
++                            statusText = "Testing speed..."
++                            scope.launch {
++                                val result = StreamConnectionFitPlatform.measureSpeedMbps()
++                                testing = false
++                                if (result != null) {
++                                    mbpsText = result.roundToInt().coerceAtLeast(1).toString()
++                                    statusColor = Color(0xFF4ADE80)
++                                    statusText = "Measured ${result.roundToInt()} Mbps"
++                                } else {
++                                    statusColor = Color(0xFFFBBF24)
++                                    statusText = "Speed test failed"
++                                }
++                            }
++                        },
++                    ) {
++                        Text(if (testing) "Testing..." else "Run speed test")
++                    }
++
++                    statusText?.let { msg ->
++                        Text(
++                            text = msg,
++                            style = MaterialTheme.typography.bodySmall,
++                            color = statusColor,
++                        )
++                    }
++                }
++            }
++        },
++        confirmButton = {
++            TextButton(
++                enabled = !testing,
++                onClick = {
++                    val speed = mbpsText.toDoubleOrNull()?.coerceIn(1.0, 2000.0) ?: 25.0
++                    StreamConnectionFitRepository.setMode(modeDraft)
++                    StreamConnectionFitRepository.setConnectionMbps(speed)
++                    statusColor = Color(0xFF4ADE80)
++                    statusText = "Saved (${modeDraft.label}, ${speed.roundToInt()} Mbps)"
++                    scope.launch {
++                        delay(750)
++                        onDismiss()
++                    }
++                },
++            ) {
++                Text(stringResource(Res.string.action_save))
++            }
++        },
++        dismissButton = {
++            TextButton(onClick = onDismiss) {
++                Text(stringResource(Res.string.action_cancel))
++            }
++        },
++    )
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/SmartStreamFilter.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/SmartStreamFilter.kt
+new file mode 100644
+index 000000000..4318c87af
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/SmartStreamFilter.kt
+@@ -0,0 +1,90 @@
++package com.nuvio.app.features.streams
++
++/**
++ * Matches Nuvio Enhanced stream search + quick quality/codec/HDR/audio/cached filters + sorting.
++ */
++internal enum class DesktopStreamSort(val label: String) {
++    DEFAULT("Default"),
++    QUALITY("Quality"),
++    SMALLEST("Smallest"),
++    LARGEST("Largest"),
++}
++
++internal data class DesktopStreamFilterState(
++    val searchQuery: String = "",
++    val resolution: String? = null, // "4K", "1080p", "720p"
++    val dvOnly: Boolean = false,
++    val hdrOnly: Boolean = false,
++    val hevcOnly: Boolean = false,
++    val atmosOnly: Boolean = false,
++    val cachedOnly: Boolean = false,
++    val sort: DesktopStreamSort = DesktopStreamSort.DEFAULT,
++) {
++    val activeCount: Int
++        get() = (if (searchQuery.isNotBlank()) 1 else 0) +
++            (if (resolution != null) 1 else 0) +
++            (if (dvOnly) 1 else 0) +
++            (if (hdrOnly) 1 else 0) +
++            (if (hevcOnly) 1 else 0) +
++            (if (atmosOnly) 1 else 0) +
++            (if (cachedOnly) 1 else 0) +
++            (if (sort != DesktopStreamSort.DEFAULT) 1 else 0)
++}
++
++internal object DesktopStreamFiltering {
++    private val res4k = Regex("""(?<![a-z0-9])(2160p|4k|uhd|3840x2160)(?![a-z0-9])""", RegexOption.IGNORE_CASE)
++    private val res1080 = Regex("""(?<![a-z0-9])(1080p|1080i|fhd|1920x1080)(?![a-z0-9])""", RegexOption.IGNORE_CASE)
++    private val res720 = Regex("""(?<![a-z0-9])(720p|1280x720)(?![a-z0-9])""", RegexOption.IGNORE_CASE)
++    private val dvRegex = Regex("""(?<![a-z0-9])(dv|dovi|dolby ?vision)(?![a-z0-9])""", RegexOption.IGNORE_CASE)
++    private val hdrRegex = Regex("""(?<![a-z0-9])(hdr10\+?|hdr|hlg|dv|dovi|dolby ?vision)(?![a-z0-9])""", RegexOption.IGNORE_CASE)
++    private val hevcRegex = Regex("""(?<![a-z0-9])(hevc|x265|h\.? ?265)(?![a-z0-9])""", RegexOption.IGNORE_CASE)
++    private val atmosRegex = Regex("""(?<![a-z0-9])atmos(?![a-z0-9])""", RegexOption.IGNORE_CASE)
++    private val cachedMarkers = Regex("""(⚡|\+\]|(?<![a-z0-9])(instant|cached)(?![a-z0-9]))""", RegexOption.IGNORE_CASE)
++
++    private fun searchableText(stream: StreamItem): String = buildString {
++        stream.name?.let { append(it).append(' ') }
++        stream.title?.let { append(it).append(' ') }
++        stream.description?.let { append(it).append(' ') }
++        stream.addonName.let { append(it).append(' ') }
++        stream.sourceName?.let { append(it).append(' ') }
++        stream.behaviorHints.filename?.let { append(it).append(' ') }
++        stream.badges.forEach { append(it.name).append(' ') }
++    }
++
++    private fun resolutionRank(text: String): Int = when {
++        res4k.containsMatchIn(text) -> 4
++        res1080.containsMatchIn(text) -> 3
++        res720.containsMatchIn(text) -> 2
++        else -> 1
++    }
++
++    fun apply(
++        streams: List<StreamItem>,
++        filter: DesktopStreamFilterState,
++        runtimeMinutes: Int? = null,
++    ): List<StreamItem> {
++        val query = filter.searchQuery.trim().lowercase()
++        val filtered = streams.filter { stream ->
++            val text = searchableText(stream)
++            if (query.isNotEmpty() && !text.lowercase().contains(query)) return@filter false
++            if (filter.resolution == "4K" && !res4k.containsMatchIn(text)) return@filter false
++            if (filter.resolution == "1080p" && !res1080.containsMatchIn(text)) return@filter false
++            if (filter.resolution == "720p" && !res720.containsMatchIn(text)) return@filter false
++            if (filter.dvOnly && !dvRegex.containsMatchIn(text)) return@filter false
++            if (filter.hdrOnly && !hdrRegex.containsMatchIn(text)) return@filter false
++            if (filter.hevcOnly && !hevcRegex.containsMatchIn(text)) return@filter false
++            if (filter.atmosOnly && !atmosRegex.containsMatchIn(text)) return@filter false
++            if (filter.cachedOnly && !(stream.isCachedDebridTorrentStream || cachedMarkers.containsMatchIn(text))) return@filter false
++            true
++        }
++
++        val sorted = when (filter.sort) {
++            DesktopStreamSort.DEFAULT -> filtered
++            DesktopStreamSort.QUALITY -> filtered.sortedByDescending { resolutionRank(searchableText(it)) }
++            DesktopStreamSort.SMALLEST -> filtered.sortedBy { StreamConnectionFitRepository.estimateSizeBytes(it) ?: Long.MAX_VALUE }
++            DesktopStreamSort.LARGEST -> filtered.sortedByDescending { StreamConnectionFitRepository.estimateSizeBytes(it) ?: 0L }
++        }
++
++        return StreamConnectionFitRepository.apply(sorted, runtimeMinutes)
++    }
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/SmartStreamFilterBar.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/SmartStreamFilterBar.kt
+new file mode 100644
+index 000000000..d75a6a2fc
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/SmartStreamFilterBar.kt
+@@ -0,0 +1,226 @@
++package com.nuvio.app.features.streams
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.ExperimentalLayoutApi
++import androidx.compose.foundation.layout.FlowRow
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.rounded.Close
++import androidx.compose.material.icons.rounded.FilterList
++import androidx.compose.material.icons.rounded.Search
++import androidx.compose.material.icons.rounded.Sort
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.DropdownMenu
++import androidx.compose.material3.DropdownMenuItem
++import androidx.compose.material3.FilterChip
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.unit.dp
++
++@OptIn(ExperimentalLayoutApi::class)
++@Composable
++internal fun DesktopStreamFilterBar(
++    filter: DesktopStreamFilterState,
++    onFilterChange: (DesktopStreamFilterState) -> Unit,
++    modifier: Modifier = Modifier,
++) {
++    var showFiltersDialog by remember { mutableStateOf(false) }
++    var showSortMenu by remember { mutableStateOf(false) }
++
++    val filterOnlyCount = (if (filter.resolution != null) 1 else 0) +
++        (if (filter.dvOnly) 1 else 0) +
++        (if (filter.hdrOnly) 1 else 0) +
++        (if (filter.hevcOnly) 1 else 0) +
++        (if (filter.atmosOnly) 1 else 0) +
++        (if (filter.cachedOnly) 1 else 0)
++
++    Row(
++        modifier = modifier
++            .fillMaxWidth()
++            .padding(horizontal = 12.dp, vertical = 6.dp),
++        horizontalArrangement = Arrangement.spacedBy(8.dp),
++        verticalAlignment = Alignment.CenterVertically,
++    ) {
++        OutlinedTextField(
++            value = filter.searchQuery,
++            onValueChange = { onFilterChange(filter.copy(searchQuery = it)) },
++            placeholder = { Text("Search streams...") },
++            leadingIcon = {
++                Icon(
++                    imageVector = Icons.Rounded.Search,
++                    contentDescription = null,
++                    modifier = Modifier.size(18.dp),
++                )
++            },
++            trailingIcon = {
++                if (filter.searchQuery.isNotEmpty()) {
++                    IconButton(onClick = { onFilterChange(filter.copy(searchQuery = "")) }) {
++                        Icon(
++                            imageVector = Icons.Rounded.Close,
++                            contentDescription = "Clear search",
++                            modifier = Modifier.size(16.dp),
++                        )
++                    }
++                }
++            },
++            singleLine = true,
++            shape = RoundedCornerShape(12.dp),
++            textStyle = MaterialTheme.typography.bodySmall,
++            modifier = Modifier.weight(1f),
++        )
++
++        FilterChip(
++            selected = filterOnlyCount > 0,
++            onClick = { showFiltersDialog = true },
++            leadingIcon = {
++                Icon(
++                    imageVector = Icons.Rounded.FilterList,
++                    contentDescription = null,
++                    modifier = Modifier.size(16.dp),
++                )
++            },
++            label = {
++                Text(
++                    text = if (filterOnlyCount > 0) "Filters ($filterOnlyCount)" else "Filters",
++                    style = MaterialTheme.typography.labelMedium,
++                )
++            },
++        )
++
++        Box {
++            FilterChip(
++                selected = filter.sort != DesktopStreamSort.DEFAULT,
++                onClick = { showSortMenu = true },
++                leadingIcon = {
++                    Icon(
++                        imageVector = Icons.Rounded.Sort,
++                        contentDescription = null,
++                        modifier = Modifier.size(16.dp),
++                    )
++                },
++                label = {
++                    Text(
++                        text = if (filter.sort == DesktopStreamSort.DEFAULT) "Sort" else filter.sort.label,
++                        style = MaterialTheme.typography.labelMedium,
++                    )
++                },
++            )
++            DropdownMenu(
++                expanded = showSortMenu,
++                onDismissRequest = { showSortMenu = false },
++            ) {
++                DesktopStreamSort.entries.forEach { option ->
++                    DropdownMenuItem(
++                        text = {
++                            Text(
++                                text = if (option == filter.sort) "✓ ${option.label}" else option.label,
++                            )
++                        },
++                        onClick = {
++                            onFilterChange(filter.copy(sort = option))
++                            showSortMenu = false
++                        },
++                    )
++                }
++            }
++        }
++    }
++
++    if (showFiltersDialog) {
++        AlertDialog(
++            onDismissRequest = { showFiltersDialog = false },
++            title = { Text("Filter streams") },
++            text = {
++                Column(
++                    modifier = Modifier.fillMaxWidth(),
++                    verticalArrangement = Arrangement.spacedBy(12.dp),
++                ) {
++                    Text("Resolution", style = MaterialTheme.typography.labelMedium)
++                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
++                        listOf("4K", "1080p", "720p").forEach { res ->
++                            FilterChip(
++                                selected = filter.resolution == res,
++                                onClick = {
++                                    onFilterChange(filter.copy(resolution = if (filter.resolution == res) null else res))
++                                },
++                                label = { Text(res) },
++                            )
++                        }
++                    }
++
++                    Text("Video & Audio", style = MaterialTheme.typography.labelMedium)
++                    FlowRow(
++                        horizontalArrangement = Arrangement.spacedBy(6.dp),
++                        verticalArrangement = Arrangement.spacedBy(4.dp),
++                    ) {
++                        FilterChip(
++                            selected = filter.dvOnly,
++                            onClick = { onFilterChange(filter.copy(dvOnly = !filter.dvOnly)) },
++                            label = { Text("Dolby Vision") },
++                        )
++                        FilterChip(
++                            selected = filter.hdrOnly,
++                            onClick = { onFilterChange(filter.copy(hdrOnly = !filter.hdrOnly)) },
++                            label = { Text("HDR") },
++                        )
++                        FilterChip(
++                            selected = filter.hevcOnly,
++                            onClick = { onFilterChange(filter.copy(hevcOnly = !filter.hevcOnly)) },
++                            label = { Text("HEVC") },
++                        )
++                        FilterChip(
++                            selected = filter.atmosOnly,
++                            onClick = { onFilterChange(filter.copy(atmosOnly = !filter.atmosOnly)) },
++                            label = { Text("Atmos") },
++                        )
++                        FilterChip(
++                            selected = filter.cachedOnly,
++                            onClick = { onFilterChange(filter.copy(cachedOnly = !filter.cachedOnly)) },
++                            label = { Text("Cached only") },
++                        )
++                    }
++                }
++            },
++            dismissButton = {
++                TextButton(
++                    onClick = {
++                        onFilterChange(
++                            filter.copy(
++                                resolution = null,
++                                dvOnly = false,
++                                hdrOnly = false,
++                                hevcOnly = false,
++                                atmosOnly = false,
++                                cachedOnly = false,
++                            ),
++                        )
++                    },
++                ) {
++                    Text("Reset")
++                }
++            },
++            confirmButton = {
++                TextButton(onClick = { showFiltersDialog = false }) {
++                    Text("Done")
++                }
++            },
++        )
++    }
++}
+diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.kt
+new file mode 100644
+index 000000000..b311a9fa9
+--- /dev/null
++++ b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.kt
+@@ -0,0 +1,119 @@
++package com.nuvio.app.features.streams
++
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++
++internal enum class HeavyStreamMode(val label: String) {
++    OFF("Off"),
++    PUSH_DOWN("Push to bottom"),
++    HIDE("Hide heavy streams"),
++}
++
++internal data class StreamConnectionFitState(
++    val mode: HeavyStreamMode = HeavyStreamMode.PUSH_DOWN,
++    val connectionMbps: Double = 25.0,
++)
++
++internal expect object StreamConnectionFitPlatform {
++    val isSupported: Boolean
++    fun loadMode(): String?
++    fun saveMode(modeName: String)
++    fun loadSpeedMbps(): Double?
++    fun saveSpeedMbps(mbps: Double)
++    suspend fun measureSpeedMbps(): Double?
++}
++
++/**
++ * Matches Nuvio Reshaped's connection-aware stream filtering:
++ * estimates each stream's average bitrate (size * 8 / runtime) and compares against
++ * `connectionMbps / 1.5` headroom. Streams without known size stay untouched.
++ */
++internal object StreamConnectionFitRepository {
++    private const val BITRATE_HEADROOM = 1.5
++    private const val DEFAULT_RUNTIME_MINUTES = 120
++    private const val MIN_SIZE_BYTES = 50L * 1024L * 1024L
++    private const val MIN_PLAUSIBLE_MBPS = 0.2
++    private const val MAX_PLAUSIBLE_MBPS = 250.0
++
++    private val sizePattern = Regex("""(\d+(?:[.,]\d+)?)\s?(tb|gb|gib|mb|mib)\b""", RegexOption.IGNORE_CASE)
++
++    private val _state = MutableStateFlow(StreamConnectionFitState())
++    val state: StateFlow<StreamConnectionFitState> = _state.asStateFlow()
++
++    private var loaded = false
++
++    fun ensureLoaded() {
++        if (loaded) return
++        loaded = true
++        runCatching {
++            val savedMode = StreamConnectionFitPlatform.loadMode()
++            val mode = HeavyStreamMode.entries.firstOrNull { it.name == savedMode } ?: HeavyStreamMode.PUSH_DOWN
++            val mbps = StreamConnectionFitPlatform.loadSpeedMbps()?.takeIf { it in 1.0..2000.0 } ?: 25.0
++            _state.value = StreamConnectionFitState(mode = mode, connectionMbps = mbps)
++        }
++    }
++
++    fun setMode(mode: HeavyStreamMode) {
++        ensureLoaded()
++        _state.value = _state.value.copy(mode = mode)
++        runCatching { StreamConnectionFitPlatform.saveMode(mode.name) }
++    }
++
++    fun setConnectionMbps(mbps: Double) {
++        ensureLoaded()
++        val clamped = mbps.coerceIn(1.0, 2000.0)
++        _state.value = _state.value.copy(connectionMbps = clamped)
++        runCatching { StreamConnectionFitPlatform.saveSpeedMbps(clamped) }
++    }
++
++    fun maxBitrateMbps(): Double {
++        ensureLoaded()
++        return _state.value.connectionMbps / BITRATE_HEADROOM
++    }
++
++    fun estimateSizeBytes(stream: StreamItem): Long? {
++        stream.behaviorHints.videoSize?.takeIf { it >= MIN_SIZE_BYTES }?.let { return it }
++        val combined = listOfNotNull(stream.name, stream.title, stream.description).joinToString(" ")
++        val match = sizePattern.find(combined) ?: return null
++        val number = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
++        val bytes = when (match.groupValues[2].lowercase()) {
++            "tb" -> (number * 1_000_000_000_000.0).toLong()
++            "gb", "gib" -> (number * 1_000_000_000.0).toLong()
++            "mb", "mib" -> (number * 1_000_000.0).toLong()
++            else -> return null
++        }
++        return bytes.takeIf { it >= MIN_SIZE_BYTES }
++    }
++
++    fun averageBitrateMbps(stream: StreamItem, runtimeMinutes: Int? = null): Double? {
++        val sizeBytes = estimateSizeBytes(stream) ?: return null
++        val minutes = runtimeMinutes?.takeIf { it in 10..600 } ?: DEFAULT_RUNTIME_MINUTES
++        val mbps = sizeBytes * 8.0 / (minutes * 60.0) / 1_000_000.0
++        return mbps.takeIf { it in MIN_PLAUSIBLE_MBPS..MAX_PLAUSIBLE_MBPS }
++    }
++
++    fun isHeavy(stream: StreamItem, runtimeMinutes: Int? = null): Boolean {
++        ensureLoaded()
++        val bitrate = averageBitrateMbps(stream, runtimeMinutes) ?: return false
++        return bitrate > maxBitrateMbps()
++    }
++
++    fun apply(streams: List<StreamItem>, runtimeMinutes: Int? = null): List<StreamItem> {
++        ensureLoaded()
++        val mode = _state.value.mode
++        if (mode == HeavyStreamMode.OFF || streams.isEmpty()) return streams
++        return when (mode) {
++            HeavyStreamMode.OFF -> streams
++            HeavyStreamMode.HIDE -> streams.filterNot { isHeavy(it, runtimeMinutes) }
++            HeavyStreamMode.PUSH_DOWN -> {
++                val normal = ArrayList<StreamItem>(streams.size)
++                val heavy = ArrayList<StreamItem>()
++                for (stream in streams) {
++                    if (isHeavy(stream, runtimeMinutes)) heavy += stream else normal += stream
++                }
++                if (heavy.isEmpty()) streams else normal + heavy
++            }
++        }
++    }
++}
 diff --git a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/StreamsScreen.kt b/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/StreamsScreen.kt
 index 63ae5f87e..ba932d158 100644
 --- a/composeApp/src/commonMain/kotlin/com/nuvio/app/features/streams/StreamsScreen.kt
@@ -586,13 +1232,14 @@ index 63ae5f87e..ba932d158 100644
  private fun buildStreamSectionRenderModels(groups: List<AddonStreamGroup>): List<StreamSectionRenderModel> =
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/LocalSeekThumbnailGenerator.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/LocalSeekThumbnailGenerator.kt
 new file mode 100644
-index 000000000..37bd3e68c
+index 000000000..b21fa2b23
 --- /dev/null
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/LocalSeekThumbnailGenerator.kt
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,796 @@
 +package com.nuvio.app.features.player.desktop
 +
 +import co.touchlab.kermit.Logger
++import com.nuvio.app.core.storage.DesktopStorage
 +import com.sun.jna.Library
 +import com.sun.jna.Memory
 +import com.sun.jna.Native
@@ -608,6 +1255,7 @@ index 000000000..37bd3e68c
 +import java.net.InetSocketAddress
 +import java.net.URLDecoder
 +import java.nio.charset.StandardCharsets
++import java.security.MessageDigest
 +import java.security.SecureRandom
 +import java.util.Collections
 +import java.util.LinkedHashMap
@@ -619,29 +1267,38 @@ index 000000000..37bd3e68c
 +import javax.imageio.IIOImage
 +import javax.imageio.ImageIO
 +import javax.imageio.ImageWriteParam
++import kotlin.math.abs
 +
 +/**
-+ * Generates seek-preview JPEG thumbnails locally when Seekr.tv is unavailable.
++ * Generates local seek-preview JPEG thumbnails when Seekr.tv is unavailable.
 + *
-+ * Uses the already-bundled libmpv library (Windows libmpv-2.dll, macOS libmpv.2.dylib,
-+ * Linux libmpv.so.2) via JNA software rendering (MPV_RENDER_API_TYPE_SW) so no extra
-+ * binaries or native bridge recompilation are needed on Windows or macOS.
++ * Follows Nuvio Enhanced / SeekThumbs' proven strategy:
++ * - Adaptive interval (10s–25s depending on duration) instead of noisy 5s buckets
++ * - Coarse-first progressive pass (every 6th slot first) so the whole bar fills quickly while paused
++ * - Disk + memory LRU cache (DesktopStorage.cacheDir/seek-thumbs) for instant replay
++ * - MIN_PRIORITY worker + 8s cooldown after any user seek/skip/fast-forward so thumbnail reads
++ *   never fight the main video player or cause seek lag
++ * - Immediate nearest-frame fallback if exact bucket is still decoding
 + *
++ * Uses the already-bundled libmpv library via JNA software rendering (MPV_RENDER_API_TYPE_SW).
 + * Served only on 127.0.0.1 with a random per-session token.
 + */
 +internal object LocalSeekThumbnailGenerator {
 +    private const val THUMB_WIDTH = 320
 +    private const val THUMB_HEIGHT = 180
 +    private const val BYTES_PER_PIXEL = 4
-+    private const val BUCKET_MS = 5_000L
-+    private const val MAX_CACHE_ENTRIES = 120
-+    private const val JPEG_QUALITY = 0.78f
++    private const val MAX_CACHE_ENTRIES = 240
++    private const val MAX_DISK_BYTES = 40L * 1024L * 1024L
++    private const val JPEG_QUALITY = 0.84f
++    private const val COARSE_STEP = 6
++    private const val SEEK_ACTIVE_COOLDOWN_MS = 8_000L
++    private const val SETTLE_AFTER_LOAD_MS = 4_000L
++    private const val NEAREST_MAX_DISTANCE_MS = 90_000L
 +
 +    // mpv/client.h event IDs
-+    private const val MPV_EVENT_NONE = 0
-+    private const val MPV_EVENT_SHUTDOWN = 1
 +    private const val MPV_EVENT_END_FILE = 7
 +    private const val MPV_EVENT_FILE_LOADED = 8
++    private const val MPV_EVENT_SHUTDOWN = 1
 +    private const val MPV_EVENT_PLAYBACK_RESTART = 21
 +
 +    // mpv/render.h param types
@@ -661,21 +1318,35 @@ index 000000000..37bd3e68c
 +    private var serverPort: Int = 0
 +    private var sessionToken: String = ""
 +    private var currentSourceUrl: String = ""
++    private var currentSourceKey: String = ""
 +    private var currentHeaders: List<String> = emptyList()
 +    private var sourceGeneration: Long = 0L
++    private var sourceConfiguredAtMs: Long = 0L
++
 +    @Volatile private var generationEnabled: Boolean = true
 +    @Volatile private var prefetchAllowed: Boolean = false
 +    @Volatile private var playbackPaused: Boolean = false
++    @Volatile private var lastUserSeekMs: Long = 0L
 +    @Volatile private var currentPositionMs: Long = 0L
 +    @Volatile private var currentDurationMs: Long = 0L
 +    @Volatile private var prefetchScheduledGen: Long = -1L
 +
 +    private val latestRequestId = AtomicLong(0L)
 +    private val worker = Executors.newSingleThreadExecutor { runnable ->
-+        Thread(runnable, "nuvio-local-seek-thumbs").apply { isDaemon = true }
++        Thread(runnable, "nuvio-local-seek-thumbs").apply {
++            isDaemon = true
++            priority = Thread.MIN_PRIORITY
++        }
 +    }
 +    private val prefetchExecutor = Executors.newSingleThreadExecutor { runnable ->
-+        Thread(runnable, "nuvio-seek-thumbs-prefetch").apply { isDaemon = true }
++        Thread(runnable, "nuvio-seek-thumbs-prefetch").apply {
++            isDaemon = true
++            priority = Thread.MIN_PRIORITY
++        }
++    }
++
++    private val cacheRootDir: File by lazy {
++        DesktopStorage.cacheDir.resolve("seek-thumbs").toFile().also { it.mkdirs() }
 +    }
 +
 +    private val cache: MutableMap<String, ByteArray> = Collections.synchronizedMap(
@@ -702,15 +1373,38 @@ index 000000000..37bd3e68c
 +    @Volatile
 +    private var mpvUnavailableLogged = false
 +
++    fun intervalFor(durationMs: Long): Long = when {
++        durationMs <= 15L * 60_000L -> 10_000L
++        durationMs <= 45L * 60_000L -> 15_000L
++        durationMs <= 110L * 60_000L -> 20_000L
++        else -> 25_000L
++    }
++
++    fun noteUserSeek() {
++        lastUserSeekMs = System.currentTimeMillis()
++        // Cancel any in-flight background decode so the main player gets full bandwidth & CPU.
++        latestRequestId.incrementAndGet()
++    }
++
++    private fun isSeekCooldownActive(): Boolean {
++        val now = System.currentTimeMillis()
++        if (now - lastUserSeekMs < SEEK_ACTIVE_COOLDOWN_MS) return true
++        val configured = synchronized(lock) { sourceConfiguredAtMs }
++        return configured > 0L && now - configured < SETTLE_AFTER_LOAD_MS
++    }
++
 +    fun configureSource(sourceUrl: String, headerLines: List<String>) {
 +        synchronized(lock) {
 +            if (sourceUrl == currentSourceUrl && headerLines == currentHeaders) return
 +            currentSourceUrl = sourceUrl
++            currentSourceKey = hashKey(sourceUrl)
 +            currentHeaders = headerLines
 +            sourceGeneration++
++            sourceConfiguredAtMs = System.currentTimeMillis()
 +            prefetchScheduledGen = -1L
 +            cache.clear()
 +        }
++        pruneDiskCacheAsync()
 +    }
 +
 +    fun updateGenerationState(
@@ -730,45 +1424,58 @@ index 000000000..37bd3e68c
 +        if (!shouldPrefetch) return
 +        val gen: Long
 +        val srcUrl: String
++        val srcKey: String
 +        val headers: List<String>
 +        synchronized(lock) {
 +            if (currentSourceUrl.isBlank() || prefetchScheduledGen == sourceGeneration) return
 +            gen = sourceGeneration
 +            srcUrl = currentSourceUrl
++            srcKey = currentSourceKey
 +            headers = currentHeaders
 +            prefetchScheduledGen = gen
 +        }
 +
-+        // Nuvio Enhanced-style pause pre-generation: fill nearby & evenly spaced keyframes into cache
-+        // while paused, yielding immediately if the user resumes playback or hovers to scrub.
++        // Exact SeekThumbs/Nuvio Enhanced strategy:
++        // Pass 1: near current position so immediate scrub hits are warm
++        // Pass 2: COARSE pass (every 6th slot) so the entire bar fills from 0% to 100%
++        // Pass 3: fill remaining gaps while still paused & idle
 +        prefetchExecutor.execute {
-+            val pos = currentPositionMs
 +            val dur = currentDurationMs
-+            val targets = buildList {
-+                val offsets = listOf(0L, 15_000L, -15_000L, 45_000L, -45_000L, 90_000L, -90_000L, 180_000L, -180_000L)
-+                offsets.forEach { delta ->
-+                    val t = (pos + delta).coerceIn(0L, dur)
-+                    add(((t + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS)
-+                }
-+                val step = (dur / 10L).coerceAtLeast(30_000L)
-+                var cursor = step
-+                while (cursor < dur && size < 16) {
-+                    add(((cursor + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS)
-+                    cursor += step
-+                }
-+            }.distinct()
++            val interval = intervalFor(dur)
++            val totalSlots = ((dur / interval).toInt() + 1).coerceAtMost(480)
++            val posSlot = (currentPositionMs / interval).toInt().coerceIn(0, (totalSlots - 1).coerceAtLeast(0))
 +
-+            for (targetMs in targets) {
++            val orderedSlots = LinkedHashSet<Int>()
++            for (delta in listOf(0, 1, -1, 2, -2, 4, -4, 6, -6)) {
++                val idx = posSlot + delta
++                if (idx in 0 until totalSlots) orderedSlots += idx
++            }
++            var idx = 0
++            while (idx < totalSlots) {
++                orderedSlots += idx
++                idx += COARSE_STEP
++            }
++            for (s in 0 until totalSlots) {
++                if (orderedSlots.size >= 140) break
++                orderedSlots += s
++            }
++
++            for (slot in orderedSlots) {
++                if (!prefetchAllowed || !playbackPaused || !generationEnabled) break
++                while (isSeekCooldownActive() && prefetchAllowed && playbackPaused) {
++                    runCatching { Thread.sleep(400) }
++                }
 +                if (!prefetchAllowed || !playbackPaused || !generationEnabled) break
 +                synchronized(lock) {
 +                    if (gen != sourceGeneration) return@execute
 +                }
-+                val cacheKey = "$gen:$targetMs"
-+                if (cache.containsKey(cacheKey)) continue
++                val targetMs = (slot * interval).coerceAtMost(dur)
++                if (readCachedFrame(gen, srcKey, targetMs) != null) continue
++
 +                val reqBefore = latestRequestId.get()
 +                val future = CompletableFuture<ByteArray?>()
 +                worker.execute {
-+                    if (latestRequestId.get() != reqBefore || !prefetchAllowed) {
++                    if (latestRequestId.get() != reqBefore || !prefetchAllowed || isSeekCooldownActive()) {
 +                        future.complete(null)
 +                        return@execute
 +                    }
@@ -782,12 +1489,12 @@ index 000000000..37bd3e68c
 +                        )
 +                    }.getOrNull()
 +                    if (jpeg != null) {
-+                        cache[cacheKey] = jpeg
++                        storeCachedFrame(gen, srcKey, targetMs, jpeg)
 +                    }
 +                    future.complete(jpeg)
 +                }
-+                runCatching { future.get(7, TimeUnit.SECONDS) }
-+                runCatching { Thread.sleep(150) }
++                runCatching { future.get(6, TimeUnit.SECONDS) }
++                runCatching { Thread.sleep(180) }
 +            }
 +        }
 +    }
@@ -808,8 +1515,10 @@ index 000000000..37bd3e68c
 +        val gen: Long
 +        synchronized(lock) {
 +            currentSourceUrl = ""
++            currentSourceKey = ""
 +            currentHeaders = emptyList()
 +            sourceGeneration++
++            sourceConfiguredAtMs = 0L
 +            prefetchScheduledGen = -1L
 +            prefetchAllowed = false
 +            playbackPaused = false
@@ -824,31 +1533,6 @@ index 000000000..37bd3e68c
 +        }
 +    }
 +
-+    private fun startServerLocked() {
-+        runCatching {
-+            val tokenBytes = ByteArray(16)
-+            rng.nextBytes(tokenBytes)
-+            sessionToken = tokenBytes.joinToString("") { "%02x".format(it) }
-+
-+            val http = HttpServer.create(
-+                InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
-+                8,
-+            )
-+            http.executor = Executors.newCachedThreadPool { r ->
-+                Thread(r, "nuvio-seek-thumb-http").apply { isDaemon = true }
-+            }
-+            http.createContext("/thumb") { exchange -> handleThumbRequest(exchange) }
-+            http.start()
-+            server = http
-+            serverPort = http.address.port
-+            log.d { "Local seek preview server listening on 127.0.0.1:$serverPort" }
-+        }.onFailure { error ->
-+            log.w(error) { "Failed to start local seek preview HTTP server" }
-+            server = null
-+            serverPort = 0
-+        }
-+    }
-+
 +    private fun handleThumbRequest(exchange: HttpExchange) {
 +        try {
 +            val params = parseQueryParams(exchange.requestURI.rawQuery.orEmpty())
@@ -857,27 +1541,31 @@ index 000000000..37bd3e68c
 +
 +            val expectedToken: String
 +            val srcUrl: String
++            val srcKey: String
 +            val headers: List<String>
 +            val gen: Long
++            val dur: Long
 +            synchronized(lock) {
 +                expectedToken = sessionToken
 +                srcUrl = currentSourceUrl
++                srcKey = currentSourceKey
 +                headers = currentHeaders
 +                gen = sourceGeneration
++                dur = currentDurationMs
 +            }
 +
 +            if (reqToken.isBlank() || reqToken != expectedToken) {
 +                sendStatus(exchange, 403)
 +                return
 +            }
-+            if (srcUrl.isBlank()) {
++            if (srcUrl.isBlank() || !generationEnabled) {
 +                sendStatus(exchange, 404)
 +                return
 +            }
 +
-+            val snappedMs = ((targetMs + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS
-+            val cacheKey = "$gen:$snappedMs"
-+            cache[cacheKey]?.let { cached ->
++            val interval = intervalFor(dur)
++            val snappedMs = ((targetMs + interval / 2L) / interval) * interval
++            readCachedFrame(gen, srcKey, snappedMs)?.let { cached ->
 +                sendJpeg(exchange, cached)
 +                return
 +            }
@@ -897,21 +1585,69 @@ index 000000000..37bd3e68c
 +                    log.w(error) { "Local frame extraction failed at ${snappedMs}ms" }
 +                }.getOrNull()
 +                if (jpeg != null) {
-+                    cache[cacheKey] = jpeg
++                    storeCachedFrame(gen, srcKey, snappedMs, jpeg)
 +                }
 +                future.complete(jpeg)
 +            }
 +
-+            val bytes = runCatching { future.get(8, TimeUnit.SECONDS) }.getOrNull()
++            val bytes = runCatching { future.get(6, TimeUnit.SECONDS) }.getOrNull()
 +            if (bytes != null && bytes.isNotEmpty()) {
 +                sendJpeg(exchange, bytes)
 +            } else {
-+                sendStatus(exchange, 204)
++                // Fall back to nearest already-cached frame so scrubbing never flashes blank.
++                val nearest = findNearestCachedFrame(gen, snappedMs)
++                if (nearest != null) {
++                    sendJpeg(exchange, nearest)
++                } else {
++                    sendStatus(exchange, 204)
++                }
 +            }
 +        } catch (_: Throwable) {
 +            runCatching { sendStatus(exchange, 500) }
 +        } finally {
 +            runCatching { exchange.close() }
++        }
++    }
++
++    private fun readCachedFrame(gen: Long, srcKey: String, bucketMs: Long): ByteArray? {
++        val memKey = "$gen:$bucketMs"
++        cache[memKey]?.let { return it }
++        if (srcKey.isBlank()) return null
++        val diskFile = File(File(cacheRootDir, srcKey), "$bucketMs.jpg")
++        if (diskFile.isFile && diskFile.length() > 0L) {
++            val bytes = runCatching { diskFile.readBytes() }.getOrNull() ?: return null
++            cache[memKey] = bytes
++            return bytes
++        }
++        return null
++    }
++
++    private fun storeCachedFrame(gen: Long, srcKey: String, bucketMs: Long, bytes: ByteArray) {
++        cache["$gen:$bucketMs"] = bytes
++        if (srcKey.isNotBlank()) {
++            runCatching {
++                val dir = File(cacheRootDir, srcKey)
++                dir.mkdirs()
++                File(dir, "$bucketMs.jpg").writeBytes(bytes)
++            }
++        }
++    }
++
++    private fun findNearestCachedFrame(gen: Long, targetMs: Long): ByteArray? {
++        val prefix = "$gen:"
++        var bestKey: String? = null
++        var bestDist = Long.MAX_VALUE
++        synchronized(cache) {
++            for (k in cache.keys) {
++                if (!k.startsWith(prefix)) continue
++                val ms = k.substring(prefix.length).toLongOrNull() ?: continue
++                val dist = abs(ms - targetMs)
++                if (dist < bestDist && dist <= NEAREST_MAX_DISTANCE_MS) {
++                    bestDist = dist
++                    bestKey = k
++                }
++            }
++            return bestKey?.let { cache[it] }
 +        }
 +    }
 +
@@ -942,17 +1678,15 @@ index 000000000..37bd3e68c
 +
 +        if (requestId != latestRequestId.get()) return null
 +
-+        // Fast keyframe seek
 +        val secStr = String.format(Locale.ROOT, "%.2f", targetMs / 1000.0)
 +        val seekRc = lib.mpv_command(mpv, arrayOf("seek", secStr, "absolute+keyframes", null))
 +        if (seekRc < 0) return null
 +
-+        // Wait for playback restart after seek (or cancel early if a newer scrub arrives)
-+        val seekDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(4_000)
++        val seekDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(3_500)
 +        var restarted = false
 +        while (System.nanoTime() < seekDeadline) {
 +            if (requestId != latestRequestId.get()) return null
-+            val evPtr = lib.mpv_wait_event(mpv, 0.08) ?: continue
++            val evPtr = lib.mpv_wait_event(mpv, 0.06) ?: continue
 +            val eventId = evPtr.getInt(0)
 +            if (eventId == MPV_EVENT_PLAYBACK_RESTART) {
 +                restarted = true
@@ -964,8 +1698,7 @@ index 000000000..37bd3e68c
 +        }
 +        if (!restarted) return null
 +
-+        // Wait briefly for libmpv to mark a fresh frame ready, then render to rgb0 buffer
-+        val frameDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)
++        val frameDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_200)
 +        var attempts = 0
 +        while (System.nanoTime() < frameDeadline && attempts < 3) {
 +            if (requestId != latestRequestId.get()) return null
@@ -975,7 +1708,7 @@ index 000000000..37bd3e68c
 +                if (jpeg != null) return jpeg
 +                attempts++
 +            }
-+            Thread.sleep(50)
++            Thread.sleep(40)
 +        }
 +        return null
 +    }
@@ -998,11 +1731,7 @@ index 000000000..37bd3e68c
 +        val otherHeaders = headerLines
 +            .filterNot { it.startsWith("User-Agent:", ignoreCase = true) }
 +            .filter { it.contains(':') }
-+        lib.mpv_set_property_string(
-+            mpv,
-+            "http-header-fields",
-+            otherHeaders.joinToString(","),
-+        )
++        lib.mpv_set_property_string(mpv, "http-header-fields", otherHeaders.joinToString(","))
 +
 +        val rc = lib.mpv_command(mpv, arrayOf("loadfile", sourceUrl, "replace", null))
 +        if (rc < 0) return false
@@ -1013,7 +1742,7 @@ index 000000000..37bd3e68c
 +            synchronized(lock) {
 +                if (generation != sourceGeneration) return false
 +            }
-+            val evPtr = lib.mpv_wait_event(mpv, 0.1) ?: continue
++            val evPtr = lib.mpv_wait_event(mpv, 0.08) ?: continue
 +            val eventId = evPtr.getInt(0)
 +            if (eventId == MPV_EVENT_FILE_LOADED) return true
 +            if (eventId == MPV_EVENT_END_FILE || eventId == MPV_EVENT_SHUTDOWN) return false
@@ -1038,11 +1767,7 @@ index 000000000..37bd3e68c
 +        params[3].data = pixelPtr
 +        params[4].type = MPV_RENDER_PARAM_INVALID
 +        params[4].data = null
-+        params[0].write()
-+        params[1].write()
-+        params[2].write()
-+        params[3].write()
-+        params[4].write()
++        params.forEach { it.write() }
 +
 +        val rc = lib.mpv_render_context_render(ctx, params[0].pointer)
 +        if (rc < 0) return null
@@ -1050,7 +1775,6 @@ index 000000000..37bd3e68c
 +        val totalBytes = rowStrideBytes * THUMB_HEIGHT
 +        val raw = pixelPtr.getByteArray(0, totalBytes)
 +
-+        // Skip completely black uninitialized frames
 +        var hasNonBlack = false
 +        val image = BufferedImage(THUMB_WIDTH, THUMB_HEIGHT, BufferedImage.TYPE_INT_RGB)
 +        val pixels = IntArray(THUMB_WIDTH * THUMB_HEIGHT)
@@ -1071,7 +1795,7 @@ index 000000000..37bd3e68c
 +        if (!hasNonBlack) return null
 +
 +        image.setRGB(0, 0, THUMB_WIDTH, THUMB_HEIGHT, pixels, 0, THUMB_WIDTH)
-+        val out = ByteArrayOutputStream(16_384)
++        val out = ByteArrayOutputStream(20_480)
 +        val writers = ImageIO.getImageWritersByFormatName("jpeg")
 +        if (writers.hasNext()) {
 +            val writer = writers.next()
@@ -1111,20 +1835,21 @@ index 000000000..37bd3e68c
 +            "hwdec" to "no",
 +            "pause" to "yes",
 +            "keep-open" to "yes",
++            "keepaspect" to "yes",
 +            "idle" to "yes",
 +            "osc" to "no",
 +            "osd-level" to "0",
 +            "terminal" to "no",
 +            "msg-level" to "all=no",
++            "cache" to "no",
 +            "sw-fast" to "yes",
 +            "vd-lavc-threads" to "2",
-+            "vd-lavc-fast" to "yes",
-+            "vd-lavc-skiploopfilter" to "all",
-+            "demuxer-max-bytes" to "16MiB",
-+            "demuxer-max-back-bytes" to "4MiB",
-+            "demuxer-readahead-secs" to "2",
++            "vd-lavc-skiploopfilter" to "nonref",
++            "demuxer-max-bytes" to "4MiB",
++            "demuxer-max-back-bytes" to "1MiB",
++            "demuxer-readahead-secs" to "1",
 +            "hr-seek" to "no",
-+            "network-timeout" to "8",
++            "network-timeout" to "6",
 +            "tls-verify" to "yes",
 +        )
 +        options.forEach { (k, v) -> lib.mpv_set_option_string(handle, k, v) }
@@ -1169,8 +1894,31 @@ index 000000000..37bd3e68c
 +        pixelBufferMem = rawMem
 +        alignedPixelPtr = rawMem.share(alignedOffset)
 +        rowStrideBytes = stride
-+        log.d { "Initialized headless libmpv SW thumbnailer (${THUMB_WIDTH}x$THUMB_HEIGHT, stride=$stride)" }
 +        return true
++    }
++
++    private fun startServerLocked() {
++        runCatching {
++            val tokenBytes = ByteArray(16)
++            rng.nextBytes(tokenBytes)
++            sessionToken = tokenBytes.joinToString("") { "%02x".format(it) }
++
++            val http = HttpServer.create(
++                InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
++                8,
++            )
++            http.executor = Executors.newCachedThreadPool { r ->
++                Thread(r, "nuvio-seek-thumb-http").apply { isDaemon = true }
++            }
++            http.createContext("/thumb") { exchange -> handleThumbRequest(exchange) }
++            http.start()
++            server = http
++            serverPort = http.address.port
++        }.onFailure { error ->
++            log.w(error) { "Failed to start local seek preview HTTP server" }
++            server = null
++            serverPort = 0
++        }
 +    }
 +
 +    private fun teardownMpvOnWorker() {
@@ -1207,13 +1955,8 @@ index 000000000..37bd3e68c
 +        for (file in candidates) {
 +            val loaded = runCatching {
 +                Native.load(file.absolutePath, MpvLibrary::class.java)
-+            }.onFailure { error ->
-+                log.w(error) { "Failed to load libmpv from ${file.absolutePath}" }
 +            }.getOrNull()
-+            if (loaded != null) {
-+                log.d { "Loaded libmpv for seek thumbnails from ${file.absolutePath}" }
-+                return loaded
-+            }
++            if (loaded != null) return loaded
 +        }
 +
 +        if (!mpvUnavailableLogged) {
@@ -1221,6 +1964,26 @@ index 000000000..37bd3e68c
 +            log.w { "No bundled libmpv found for local seek thumbnails (dir=${libDir?.absolutePath})" }
 +        }
 +        return null
++    }
++
++    private fun hashKey(value: String): String {
++        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
++        return digest.take(8).joinToString("") { "%02x".format(it) }
++    }
++
++    private fun pruneDiskCacheAsync() {
++        prefetchExecutor.execute {
++            runCatching {
++                val files = cacheRootDir.walkTopDown().filter { it.isFile }.toList()
++                var total = files.sumOf { it.length() }
++                if (total <= MAX_DISK_BYTES) return@runCatching
++                files.sortedBy { it.lastModified() }.forEach { f ->
++                    if (total <= MAX_DISK_BYTES) return@runCatching
++                    val len = f.length()
++                    if (f.delete()) total -= len
++                }
++            }
++        }
 +    }
 +
 +    private fun parseQueryParams(rawQuery: String): Map<String, String> =
@@ -1270,7 +2033,7 @@ index 000000000..37bd3e68c
 +    }
 +}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
-index 03f2a3603..4c12c4894 100644
+index 03f2a3603..49e79faf8 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
 +++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/player/desktop/NativePlayerController.kt
 @@ -17,6 +17,7 @@ import com.nuvio.app.features.player.PlayerControlsAction
@@ -1358,7 +2121,15 @@ index 03f2a3603..4c12c4894 100644
      }
  
      private fun refreshControlsForImage() {
-@@ -862,6 +917,8 @@ internal class NativePlayerController(
+@@ -806,6 +861,7 @@ internal class NativePlayerController(
+     }
+ 
+     private fun fallbackSeekBy(offsetMs: Long) {
++        LocalSeekThumbnailGenerator.noteUserSeek()
+         val current = handle
+         if (current != 0L) {
+             NativePlayerBridge.seekBy(current, offsetMs)
+@@ -862,6 +918,8 @@ internal class NativePlayerController(
          synchronized(lifecycleLock) {
              releaseRequested = true
          }
@@ -1367,7 +2138,29 @@ index 03f2a3603..4c12c4894 100644
          host.resetCursorVisibility()
          invalidateForRelease()
          val callback = ReleaseCallback(onReleased, onReleaseFailed)
-@@ -1516,11 +1573,42 @@ private data class NativeControlsStructureKey(
+@@ -1098,18 +1156,21 @@ internal class NativePlayerController(
+     }
+ 
+     override fun seekTo(positionMs: Long) {
++        LocalSeekThumbnailGenerator.noteUserSeek()
+         log.d { "seekTo positionMs=$positionMs handle=$handle" }
+         handle.takeIf { it != 0L }?.let { nativeSeekTo(it, positionMs) }
+     }
+ 
+     override fun trySeekTo(positionMs: Long): Boolean {
+         val current = handle.takeIf { it != 0L } ?: return false
++        LocalSeekThumbnailGenerator.noteUserSeek()
+         log.d { "trySeekTo positionMs=$positionMs handle=$current" }
+         nativeSeekTo(current, positionMs)
+         return true
+     }
+ 
+     override fun seekBy(offsetMs: Long) {
++        LocalSeekThumbnailGenerator.noteUserSeek()
+         log.d { "seekBy offsetMs=$offsetMs handle=$handle" }
+         handle.takeIf { it != 0L }?.let { NativePlayerBridge.seekBy(it, offsetMs) }
+     }
+@@ -1516,11 +1577,42 @@ private data class NativeControlsStructureKey(
      val state: PlayerControlsState,
      val isFullscreen: Boolean,
      val isInPip: Boolean,
@@ -1411,7 +2204,7 @@ index 03f2a3603..4c12c4894 100644
          appendJsonField("title", title)
          append(',')
          appendJsonField("episodeText", episodeText)
-@@ -1691,6 +1779,8 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
+@@ -1691,6 +1783,8 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean, onImageRea
          append(',')
          appendJsonField("outlineColorLabel", outlineColorLabel)
          append(',')
@@ -1420,7 +2213,7 @@ index 03f2a3603..4c12c4894 100644
          appendJsonField("fontLabel", fontLabel)
          append(',')
          appendJsonField("backgroundColorLabel", backgroundColorLabel)
-@@ -2018,6 +2108,15 @@ private fun StringBuilder.appendJsonField(name: String, value: Long) {
+@@ -2018,6 +2112,15 @@ private fun StringBuilder.appendJsonField(name: String, value: Long) {
      append('"').append(name).append("\":").append(value)
  }
  
@@ -1436,7 +2229,7 @@ index 03f2a3603..4c12c4894 100644
  private fun StringBuilder.appendJsonField(name: String, value: Float?) {
      append('"').append(name).append("\":")
      if (value == null || value.isNaN() || value.isInfinite()) {
-@@ -2099,6 +2198,12 @@ private fun StringBuilder.appendSourceItemJson(item: PlayerControlSourceItem) {
+@@ -2099,6 +2202,12 @@ private fun StringBuilder.appendSourceItemJson(item: PlayerControlSourceItem) {
      append(',')
      appendJsonField("badgePlacement", item.badgePlacement)
      append(',')
@@ -1449,7 +2242,7 @@ index 03f2a3603..4c12c4894 100644
      appendJsonArrayField("badges", item.badges) { badge ->
          append('{')
          appendJsonField("name", badge.name)
-@@ -2221,6 +2326,8 @@ private fun StringBuilder.appendSubtitleStyleJson(style: SubtitleStyleState) {
+@@ -2221,6 +2330,8 @@ private fun StringBuilder.appendSubtitleStyleJson(style: SubtitleStyleState) {
      append(',')
      appendJsonField("outlineColor", style.outlineColor.toStorageHexString())
      append(',')
@@ -1852,6 +2645,76 @@ index 000000000..8dd0ed434
 +        store.putString(seekPreviewSeekrApiKey, apiKey.trim().ifBlank { null })
 +    }
 +}
+diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.desktop.kt
+new file mode 100644
+index 000000000..46ebc21be
+--- /dev/null
++++ b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.desktop.kt
+@@ -0,0 +1,64 @@
++package com.nuvio.app.features.streams
++
++import com.nuvio.app.core.storage.DesktopStorage
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import java.net.URI
++import java.net.http.HttpClient
++import java.net.http.HttpRequest
++import java.net.http.HttpResponse
++import java.time.Duration
++
++private const val connectionFitStoreName = "nuvio_connection_fit"
++private const val modeKey = "heavy_stream_mode"
++private const val speedMbpsKey = "connection_speed_mbps"
++
++private val speedTestClient: HttpClient by lazy {
++    HttpClient.newBuilder()
++        .connectTimeout(Duration.ofSeconds(6))
++        .followRedirects(HttpClient.Redirect.NORMAL)
++        .build()
++}
++
++internal actual object StreamConnectionFitPlatform {
++    private val store = DesktopStorage.store(connectionFitStoreName)
++
++    actual val isSupported: Boolean = true
++
++    actual fun loadMode(): String? = store.getString(modeKey)
++
++    actual fun saveMode(modeName: String) {
++        store.putString(modeKey, modeName)
++    }
++
++    actual fun loadSpeedMbps(): Double? = store.getString(speedMbpsKey)?.toDoubleOrNull()
++
++    actual fun saveSpeedMbps(mbps: Double) {
++        store.putString(speedMbpsKey, "%.1f".format(mbps))
++    }
++
++    actual suspend fun measureSpeedMbps(): Double? = withContext(Dispatchers.IO) {
++        runCatching {
++            val request = HttpRequest.newBuilder()
++                .uri(URI.create("https://speed.cloudflare.com/__down?bytes=5000000"))
++                .timeout(Duration.ofSeconds(10))
++                .GET()
++                .build()
++            val startNs = System.nanoTime()
++            val response = speedTestClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
++            if (response.statusCode() !in 200..299) return@withContext null
++            var totalBytes = 0L
++            val buf = ByteArray(16_384)
++            response.body().use { input ->
++                while (true) {
++                    val read = input.read(buf)
++                    if (read <= 0) break
++                    totalBytes += read
++                }
++            }
++            val elapsedSec = (System.nanoTime() - startNs) / 1_000_000_000.0
++            if (totalBytes < 500_000L || elapsedSec <= 0.05) return@withContext null
++            ((totalBytes * 8.0) / elapsedSec / 1_000_000.0).coerceIn(1.0, 2000.0)
++        }.getOrNull()
++    }
++}
 diff --git a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt b/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
 index abb3471f0..7b2fece55 100644
 --- a/composeApp/src/desktopMain/kotlin/com/nuvio/app/features/updater/AppUpdaterPlatform.desktop.kt
@@ -1868,7 +2731,7 @@ index abb3471f0..7b2fece55 100644
          includePrereleases = true,
          userAgent = "NuvioDesktop",
 diff --git a/composeApp/src/desktopMain/resources/player-ui/controls.css b/composeApp/src/desktopMain/resources/player-ui/controls.css
-index f755492f1..6a1d9c1dd 100644
+index f755492f1..df797d262 100644
 --- a/composeApp/src/desktopMain/resources/player-ui/controls.css
 +++ b/composeApp/src/desktopMain/resources/player-ui/controls.css
 @@ -691,6 +691,7 @@ button:disabled {
@@ -1932,7 +2795,27 @@ index f755492f1..6a1d9c1dd 100644
  }
  
  .track-row.disabled {
-@@ -3593,7 +3605,10 @@ button.action:focus-visible {
+@@ -3319,12 +3331,16 @@ button:disabled {
+   gap: 14px;
+   padding: 10px;
+   border-radius: 16px;
+-  background: var(--theme-surface-card);
++  background: rgba(255, 255, 255, .06);
++  border: 1px solid rgba(255, 255, 255, .10);
++  backdrop-filter: blur(12px);
++  -webkit-backdrop-filter: blur(12px);
++  box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
+ }
+ 
+ .track-row.episode-row.selected {
+-  border: 2px solid var(--theme-focus);
+-  background: var(--theme-surface-card);
++  border: 1.5px solid color-mix(in srgb, var(--theme-accent) 65%, transparent);
++  background: color-mix(in srgb, var(--theme-accent) 16%, rgba(255, 255, 255, .06));
+   color: var(--theme-text-primary);
+ }
+ 
+@@ -3593,7 +3609,10 @@ button.action:focus-visible {
      line-height: 22px;
    }
  
@@ -1944,7 +2827,7 @@ index f755492f1..6a1d9c1dd 100644
      font-size: 14px;
      line-height: 20px;
    }
-@@ -3932,3 +3947,139 @@ svg {
+@@ -3932,3 +3951,169 @@ svg {
    align-items: center;
    gap: 6px;
  }
@@ -2047,13 +2930,17 @@ index f755492f1..6a1d9c1dd 100644
 +  to { transform: rotate(360deg); }
 +}
 +
-+/* Sources panel search, smart filter chips, and heavy-stream badge */
++/* Sources panel compact search, Filters/Sort popovers, and heavy-stream badge */
 +.source-search-wrap {
++  display: flex;
++  align-items: center;
++  gap: 8px;
 +  padding: 0 0 8px;
 +}
 +
 +.source-search-input {
-+  width: 100%;
++  flex: 1 1 auto;
++  min-width: 0;
 +  height: 36px;
 +  padding: 0 12px;
 +  border-radius: 10px;
@@ -2075,8 +2962,34 @@ index f755492f1..6a1d9c1dd 100644
 +  background: rgba(255, 255, 255, .10);
 +}
 +
-+.source-smart-filters {
-+  margin-bottom: 4px;
++.source-toolbar-btn {
++  flex: 0 0 auto;
++  height: 36px;
++  padding: 0 12px;
++  white-space: nowrap;
++}
++
++.source-toolbar-btn.active {
++  border-color: color-mix(in srgb, var(--theme-accent) 65%, transparent);
++  background: color-mix(in srgb, var(--theme-accent) 22%, rgba(255, 255, 255, .06));
++  color: #fff;
++}
++
++.source-popover {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 6px;
++  padding: 10px;
++  margin-bottom: 8px;
++  border-radius: 12px;
++  border: 1px solid rgba(255, 255, 255, .14);
++  background: rgba(14, 16, 22, .78);
++  backdrop-filter: blur(20px);
++  -webkit-backdrop-filter: blur(20px);
++}
++
++.source-popover[hidden] {
++  display: none;
 +}
 +
 +.status-chip.heavy-chip {
@@ -2085,7 +2998,7 @@ index f755492f1..6a1d9c1dd 100644
 +  color: #fcd34d;
 +}
 diff --git a/composeApp/src/desktopMain/resources/player-ui/controls.html b/composeApp/src/desktopMain/resources/player-ui/controls.html
-index bfd388da5..28bfbb36b 100644
+index bfd388da5..27c9f64f6 100644
 --- a/composeApp/src/desktopMain/resources/player-ui/controls.html
 +++ b/composeApp/src/desktopMain/resources/player-ui/controls.html
 @@ -262,6 +262,7 @@
@@ -2125,19 +3038,22 @@ index bfd388da5..28bfbb36b 100644
                      <div class="style-section">
                        <span class="style-label" id="shadowLabel">Drop shadow</span>
                        <button class="panel-button" id="shadowToggle" type="button">Off</button>
-@@ -459,6 +475,10 @@
+@@ -459,6 +475,13 @@
              </div>
            </div>
            <div class="panel-context" id="sourceContextLabel"></div>
 +          <div class="source-search-wrap">
-+            <input class="source-search-input" id="sourceSearchInput" type="search" placeholder="Search streams (4K, DV, HEVC, language, addon...)" autocomplete="off" spellcheck="false">
++            <input class="source-search-input" id="sourceSearchInput" type="search" placeholder="Search streams..." autocomplete="off" spellcheck="false">
++            <button class="panel-button source-toolbar-btn" id="sourceFiltersToggleButton" type="button">Filters</button>
++            <button class="panel-button source-toolbar-btn" id="sourceSortToggleButton" type="button">Sort</button>
 +          </div>
-+          <div class="filter-row source-smart-filters" id="sourceSmartFilterList"></div>
++          <div class="source-popover" id="sourceFiltersPopover" hidden></div>
++          <div class="source-popover" id="sourceSortPopover" hidden></div>
            <div class="filter-row" id="sourceFilterList"></div>
            <div class="track-list" id="sourceList"></div>
          </div>
 diff --git a/composeApp/src/desktopMain/resources/player-ui/controls.js b/composeApp/src/desktopMain/resources/player-ui/controls.js
-index 78583f152..822a80f2f 100644
+index 78583f152..50f17bb60 100644
 --- a/composeApp/src/desktopMain/resources/player-ui/controls.js
 +++ b/composeApp/src/desktopMain/resources/player-ui/controls.js
 @@ -29,6 +29,7 @@ const fullscreenButton = document.getElementById("fullscreenButton");
@@ -2167,16 +3083,19 @@ index 78583f152..822a80f2f 100644
  const outlineColorSwatches = document.getElementById("outlineColorSwatches");
  const subtitleStyleReset = document.getElementById("subtitleStyleReset");
  const sourceModal = document.getElementById("sourceModal");
-@@ -174,6 +180,8 @@ const sourcePanelTitle = document.getElementById("sourcePanelTitle");
+@@ -174,6 +180,11 @@ const sourcePanelTitle = document.getElementById("sourcePanelTitle");
  const sourceReloadButton = document.getElementById("sourceReloadButton");
  const sourceCloseButton = document.getElementById("sourceCloseButton");
  const sourceContextLabel = document.getElementById("sourceContextLabel");
 +const sourceSearchInput = document.getElementById("sourceSearchInput");
-+const sourceSmartFilterList = document.getElementById("sourceSmartFilterList");
++const sourceFiltersToggleButton = document.getElementById("sourceFiltersToggleButton");
++const sourceSortToggleButton = document.getElementById("sourceSortToggleButton");
++const sourceFiltersPopover = document.getElementById("sourceFiltersPopover");
++const sourceSortPopover = document.getElementById("sourceSortPopover");
  const sourceFilterList = document.getElementById("sourceFilterList");
  const sourceList = document.getElementById("sourceList");
  const episodesModal = document.getElementById("episodesModal");
-@@ -302,6 +310,7 @@ let state = {
+@@ -302,6 +313,7 @@ let state = {
    colorLabel: "Color",
    textOpacityLabel: "Text Opacity",
    outlineColorLabel: "Outline Color",
@@ -2184,7 +3103,7 @@ index 78583f152..822a80f2f 100644
    noSubtitleLinesFoundLabel: "No subtitle lines found",
    resetDefaultsLabel: "Reset Defaults",
    onLabel: "On",
-@@ -398,6 +407,7 @@ let state = {
+@@ -398,6 +410,7 @@ let state = {
    subtitleStyle: {
      textColor: "#FFFFFFFF",
      outlineColor: "#FF000000",
@@ -2192,7 +3111,7 @@ index 78583f152..822a80f2f 100644
      outlineEnabled: true,
      bold: false,
      fontSizeSp: 18,
-@@ -417,6 +427,86 @@ let activeModal = "";
+@@ -417,6 +430,155 @@ let activeModal = "";
  let pressedButton = null;
  let focusedActionCommand = "";
  let sourceFilterId = "";
@@ -2241,45 +3160,114 @@ index 78583f152..822a80f2f 100644
 +  return 1;
 +};
 +
-+const renderSourceSmartFilters = () => {
-+  if (!sourceSmartFilterList) return;
-+  sourceSmartFilterList.textContent = "";
-+  const chips = [
-+    { label: "4K", active: sourceSmartFilter.res === "4K", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "4K" ? "" : "4K"; } },
-+    { label: "1080p", active: sourceSmartFilter.res === "1080p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "1080p" ? "" : "1080p"; } },
-+    { label: "720p", active: sourceSmartFilter.res === "720p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "720p" ? "" : "720p"; } },
-+    { label: "DV", active: sourceSmartFilter.dv, onClick: () => { sourceSmartFilter.dv = !sourceSmartFilter.dv; } },
-+    { label: "HDR", active: sourceSmartFilter.hdr, onClick: () => { sourceSmartFilter.hdr = !sourceSmartFilter.hdr; } },
-+    { label: "HEVC", active: sourceSmartFilter.hevc, onClick: () => { sourceSmartFilter.hevc = !sourceSmartFilter.hevc; } },
-+    { label: "Atmos", active: sourceSmartFilter.atmos, onClick: () => { sourceSmartFilter.atmos = !sourceSmartFilter.atmos; } },
-+    { label: "Cached", active: sourceSmartFilter.cached, onClick: () => { sourceSmartFilter.cached = !sourceSmartFilter.cached; } },
-+    {
-+      label: `Sort: ${sourceSmartFilter.sort === "default" ? "Default" : sourceSmartFilter.sort === "quality" ? "Quality" : sourceSmartFilter.sort === "smallest" ? "Smallest" : "Largest"}`,
-+      active: sourceSmartFilter.sort !== "default",
-+      onClick: () => {
-+        const order = ["default", "quality", "smallest", "largest"];
-+        sourceSmartFilter.sort = order[(order.indexOf(sourceSmartFilter.sort) + 1) % order.length];
-+      },
-+    },
-+  ];
-+  chips.forEach(def => {
-+    const btn = document.createElement("button");
-+    btn.type = "button";
-+    btn.className = `filter-chip${def.active ? " selected" : ""}`;
-+    btn.textContent = def.label;
-+    btn.addEventListener("click", event => {
-+      event.stopPropagation();
-+      def.onClick();
-+      sourceList.scrollTop = 0;
-+      renderSourceModal(true);
-+    });
-+    sourceSmartFilterList.appendChild(btn);
++let sourceFilterPopoverOpen = false;
++let sourceSortPopoverOpen = false;
++
++if (sourceFiltersToggleButton) {
++  sourceFiltersToggleButton.addEventListener("click", event => {
++    event.stopPropagation();
++    sourceFilterPopoverOpen = !sourceFilterPopoverOpen;
++    if (sourceFilterPopoverOpen) sourceSortPopoverOpen = false;
++    renderSourceSmartFilters();
 +  });
++}
++
++if (sourceSortToggleButton) {
++  sourceSortToggleButton.addEventListener("click", event => {
++    event.stopPropagation();
++    sourceSortPopoverOpen = !sourceSortPopoverOpen;
++    if (sourceSortPopoverOpen) sourceFilterPopoverOpen = false;
++    renderSourceSmartFilters();
++  });
++}
++
++const renderSourceSmartFilters = () => {
++  const activeFilterCount = (sourceSmartFilter.res ? 1 : 0) +
++    (sourceSmartFilter.dv ? 1 : 0) +
++    (sourceSmartFilter.hdr ? 1 : 0) +
++    (sourceSmartFilter.hevc ? 1 : 0) +
++    (sourceSmartFilter.atmos ? 1 : 0) +
++    (sourceSmartFilter.cached ? 1 : 0);
++
++  if (sourceFiltersToggleButton) {
++    sourceFiltersToggleButton.textContent = activeFilterCount > 0 ? `Filters (${activeFilterCount})` : "Filters";
++    sourceFiltersToggleButton.classList.toggle("active", activeFilterCount > 0 || sourceFilterPopoverOpen);
++  }
++  const sortLabels = { default: "Default", quality: "Quality", smallest: "Smallest", largest: "Largest" };
++  if (sourceSortToggleButton) {
++    sourceSortToggleButton.textContent = sourceSmartFilter.sort === "default" ? "Sort" : `Sort: ${sortLabels[sourceSmartFilter.sort]}`;
++    sourceSortToggleButton.classList.toggle("active", sourceSmartFilter.sort !== "default" || sourceSortPopoverOpen);
++  }
++
++  if (sourceFiltersPopover) {
++    sourceFiltersPopover.hidden = !sourceFilterPopoverOpen;
++    sourceFiltersPopover.textContent = "";
++    if (sourceFilterPopoverOpen) {
++      const chips = [
++        { label: "4K", active: sourceSmartFilter.res === "4K", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "4K" ? "" : "4K"; } },
++        { label: "1080p", active: sourceSmartFilter.res === "1080p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "1080p" ? "" : "1080p"; } },
++        { label: "720p", active: sourceSmartFilter.res === "720p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "720p" ? "" : "720p"; } },
++        { label: "DV", active: sourceSmartFilter.dv, onClick: () => { sourceSmartFilter.dv = !sourceSmartFilter.dv; } },
++        { label: "HDR", active: sourceSmartFilter.hdr, onClick: () => { sourceSmartFilter.hdr = !sourceSmartFilter.hdr; } },
++        { label: "HEVC", active: sourceSmartFilter.hevc, onClick: () => { sourceSmartFilter.hevc = !sourceSmartFilter.hevc; } },
++        { label: "Atmos", active: sourceSmartFilter.atmos, onClick: () => { sourceSmartFilter.atmos = !sourceSmartFilter.atmos; } },
++        { label: "Cached", active: sourceSmartFilter.cached, onClick: () => { sourceSmartFilter.cached = !sourceSmartFilter.cached; } },
++      ];
++      if (activeFilterCount > 0) {
++        chips.push({
++          label: "Reset",
++          active: false,
++          onClick: () => {
++            sourceSmartFilter.res = "";
++            sourceSmartFilter.dv = false;
++            sourceSmartFilter.hdr = false;
++            sourceSmartFilter.hevc = false;
++            sourceSmartFilter.atmos = false;
++            sourceSmartFilter.cached = false;
++          },
++        });
++      }
++      chips.forEach(def => {
++        const btn = document.createElement("button");
++        btn.type = "button";
++        btn.className = `filter-chip${def.active ? " selected" : ""}`;
++        btn.textContent = def.label;
++        btn.addEventListener("click", event => {
++          event.stopPropagation();
++          def.onClick();
++          sourceList.scrollTop = 0;
++          renderSourceModal(true);
++        });
++        sourceFiltersPopover.appendChild(btn);
++      });
++    }
++  }
++
++  if (sourceSortPopover) {
++    sourceSortPopover.hidden = !sourceSortPopoverOpen;
++    sourceSortPopover.textContent = "";
++    if (sourceSortPopoverOpen) {
++      ["default", "quality", "smallest", "largest"].forEach(mode => {
++        const btn = document.createElement("button");
++        btn.type = "button";
++        btn.className = `filter-chip${sourceSmartFilter.sort === mode ? " selected" : ""}`;
++        btn.textContent = sortLabels[mode];
++        btn.addEventListener("click", event => {
++          event.stopPropagation();
++          sourceSmartFilter.sort = mode;
++          sourceSortPopoverOpen = false;
++          sourceList.scrollTop = 0;
++          renderSourceModal(true);
++        });
++        sourceSortPopover.appendChild(btn);
++      });
++    }
++  }
 +};
  let sourceVirtualKey = "";
  let sourceVirtualItems = [];
  let sourceVirtualHeights = [];
-@@ -1565,6 +1655,8 @@ const renderSubtitleStylePanel = () => {
+@@ -1565,6 +1727,8 @@ const renderSubtitleStylePanel = () => {
    const textAlpha = Math.round((parseArgb(style.textColor).alpha / 255) * 100);
    textOpacityValue.textContent = `${textAlpha}%`;
    outlineColorLabel.textContent = state.outlineColorLabel || "Outline Color";
@@ -2288,7 +3276,7 @@ index 78583f152..822a80f2f 100644
    subtitleStyleReset.textContent = state.resetDefaultsLabel || "Reset Defaults";
    subtitleFontLabel.textContent = state.fontLabel || "Font";
    const activeFont = (state.subtitleFonts || []).find(font => font.id === (style.fontId || "default"));
-@@ -1584,6 +1676,7 @@ const renderSubtitleStylePanel = () => {
+@@ -1584,6 +1748,7 @@ const renderSubtitleStylePanel = () => {
    backgroundOpacityValue.textContent = `${Math.round((parseArgb(style.backgroundColor).alpha / 255) * 100)}%`;
    renderSwatches(backgroundColorSwatches, state.subtitleColorSwatches, style.backgroundColor, "subtitleBackgroundColor");
    outlineColorSection.hidden = !style.outlineEnabled;
@@ -2296,7 +3284,7 @@ index 78583f152..822a80f2f 100644
    shadowOpacitySection.hidden = !style.shadowEnabled;
    shadowSizeSection.hidden = !style.shadowEnabled;
    renderAutoSyncCues();
-@@ -1734,7 +1827,8 @@ filterRows.forEach(filterRow => {
+@@ -1734,7 +1899,8 @@ filterRows.forEach(filterRow => {
    };
  
    filterRow.addEventListener("pointerdown", (event) => {
@@ -2306,7 +3294,7 @@ index 78583f152..822a80f2f 100644
    });
    filterRow.addEventListener("pointermove", drag);
    filterRow.addEventListener("pointerup", clearDrag);
-@@ -1883,6 +1977,12 @@ const buildSourceRow = (item, onSelect) => {
+@@ -1883,6 +2049,12 @@ const buildSourceRow = (item, onSelect) => {
      chip.textContent = state.playingLabel || "Playing";
      top.appendChild(chip);
    }
@@ -2319,7 +3307,7 @@ index 78583f152..822a80f2f 100644
  
    let subtitle = null;
    if (item.subtitle) {
-@@ -2047,12 +2147,30 @@ const renderSourceModal = (modalOpened = false) => {
+@@ -2047,12 +2219,30 @@ const renderSourceModal = (modalOpened = false) => {
      });
    }
  
@@ -2350,7 +3338,7 @@ index 78583f152..822a80f2f 100644
    if (items.length === 0) {
      sourceVirtualItems = [];
      sourceVirtualSpacer = null;
-@@ -2635,7 +2753,7 @@ const syncSkipPromptPlacement = showSkip => {
+@@ -2635,7 +2825,7 @@ const syncSkipPromptPlacement = showSkip => {
      skipPrompt.style.getPropertyValue("--skip-prompt-lift"),
    ) || 0);
    let targetLift = 0;
@@ -2359,7 +3347,7 @@ index 78583f152..822a80f2f 100644
      const rootTop = root.getBoundingClientRect().top;
      const metadataTop = playbackMetadata.getBoundingClientRect().top - rootTop;
      const promptBottom = skipPrompt.offsetTop + skipPrompt.offsetHeight + currentLift;
-@@ -2828,7 +2946,7 @@ const renderChrome = () => {
+@@ -2828,7 +3018,7 @@ const renderChrome = () => {
    if (state.pauseOverlayEnabled || showError) renderPauseMetadataOverlay(showOpening || showError);
    syncParentalGuide(showOpening || showError);
  
@@ -2368,7 +3356,7 @@ index 78583f152..822a80f2f 100644
    setText(episode, state.episodeText);
    setText(streamTitle, state.streamTitle);
    setText(providerName, state.providerName);
-@@ -3414,6 +3532,14 @@ backgroundOpacityPlus.addEventListener("click", event => {
+@@ -3414,6 +3604,14 @@ backgroundOpacityPlus.addEventListener("click", event => {
    const style = state.subtitleStyle || {};
    send("subtitleBackgroundOpacity", Math.min(100, Math.round((parseArgb(style.backgroundColor).alpha / 255) * 100) + 5));
  });
@@ -2383,7 +3371,7 @@ index 78583f152..822a80f2f 100644
  subtitleFontRow.addEventListener("click", event => {
    event.stopPropagation();
    setFontPickerOpen(true);
-@@ -3603,14 +3729,15 @@ skipPrompt.addEventListener("click", event => {
+@@ -3603,14 +3801,15 @@ skipPrompt.addEventListener("click", event => {
    send("skipInterval", 0);
  });
  
@@ -2404,7 +3392,7 @@ index 78583f152..822a80f2f 100644
  });
  
  nextEpisodeCard.addEventListener("pointermove", event => {
-@@ -3638,10 +3765,12 @@ const checkNextEpisodeCardClickType = (event) => {
+@@ -3638,10 +3837,12 @@ const checkNextEpisodeCardClickType = (event) => {
        dismissed = true;
        send("dismissNextEpisode", 0);
      }
@@ -2421,7 +3409,7 @@ index 78583f152..822a80f2f 100644
    }
    clearNextEpisodeCardDrag(event, dismissed);
  };
-@@ -3827,6 +3956,9 @@ window.playerControls = nextState => {
+@@ -3827,6 +4028,9 @@ window.playerControls = nextState => {
      showPlayerToast(state.notificationMessage);
    }
    if (!replayingParty) applyPartyControls(previousParty);
@@ -2431,7 +3419,7 @@ index 78583f152..822a80f2f 100644
    if (state.showP2pConsent && activeModal !== "p2pConsent") {
      openPlayerModal("p2pConsent");
    } else if (!state.showP2pConsent && activeModal === "p2pConsent") {
-@@ -4650,6 +4782,419 @@ if (overlayDirtyBridge) {
+@@ -4650,6 +4854,428 @@ if (overlayDirtyBridge) {
    if (document.fonts) document.fonts.addEventListener("loadingdone", markOverlayDirty);
  }
  
@@ -2676,6 +3664,13 @@ index 78583f152..822a80f2f 100644
 +  seekPreviewCanvas.hidden = false;
 +}
 +
++function localThumbIntervalMs(durationMs) {
++  if (durationMs <= 15 * 60000) return 10000;
++  if (durationMs <= 45 * 60000) return 15000;
++  if (durationMs <= 110 * 60000) return 20000;
++  return 25000;
++}
++
 +function requestLocalSeekThumb(targetMs) {
 +  if (!localPreviewUrl) {
 +    if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "none";
@@ -2683,12 +3678,14 @@ index 78583f152..822a80f2f 100644
 +    return;
 +  }
 +
-+  const bucketMs = Math.round(targetMs / 5000) * 5000;
++  const durationMs = Math.max(0, Number(state.durationMs) || 0);
++  const intervalMs = localThumbIntervalMs(durationMs);
++  const bucketMs = Math.round(targetMs / intervalMs) * intervalMs;
 +  const cachedBlobUrl = localThumbCache.get(bucketMs);
 +  if (cachedBlobUrl) {
 +    const cachedImg = new Image();
 +    cachedImg.onload = () => {
-+      if (Math.round(currentPreviewTargetMs / 5000) * 5000 !== bucketMs) return;
++      if (Math.round(currentPreviewTargetMs / intervalMs) * intervalMs !== bucketMs) return;
 +      drawImageToSeekCanvas(cachedImg, 0, 0, 0, 0);
 +      if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
 +      hideSeekPreviewSpinner();
@@ -2711,14 +3708,14 @@ index 78583f152..822a80f2f 100644
 +      const url = `${localPreviewUrl}&ms=${encodeURIComponent(String(bucketMs))}`;
 +      const res = await fetch(url, { signal: controller.signal });
 +      if (!res.ok || res.status === 204) {
-+        if (Math.round(currentPreviewTargetMs / 5000) * 5000 === bucketMs) {
++        if (Math.round(currentPreviewTargetMs / intervalMs) * intervalMs === bucketMs) {
 +          hideSeekPreviewSpinner();
 +        }
 +        return;
 +      }
 +      const blob = await res.blob();
 +      const blobUrl = URL.createObjectURL(blob);
-+      if (localThumbCache.size >= 120) {
++      if (localThumbCache.size >= 240) {
 +        const oldestKey = localThumbCache.keys().next().value;
 +        const oldestUrl = localThumbCache.get(oldestKey);
 +        localThumbCache.delete(oldestKey);
@@ -2730,13 +3727,13 @@ index 78583f152..822a80f2f 100644
 +
 +      const img = new Image();
 +      img.onload = () => {
-+        if (Math.round(currentPreviewTargetMs / 5000) * 5000 !== bucketMs) return;
++        if (Math.round(currentPreviewTargetMs / intervalMs) * intervalMs !== bucketMs) return;
 +        drawImageToSeekCanvas(img, 0, 0, 0, 0);
 +        if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
 +        hideSeekPreviewSpinner();
 +      };
 +      img.onerror = () => {
-+        if (Math.round(currentPreviewTargetMs / 5000) * 5000 === bucketMs) {
++        if (Math.round(currentPreviewTargetMs / intervalMs) * intervalMs === bucketMs) {
 +          hideSeekPreviewSpinner();
 +        }
 +      };
@@ -2872,4 +3869,20 @@ index 000000000..7960c7689
 +    actual fun saveGenerateLocally(enabled: Boolean) = Unit
 +    actual fun loadSeekrApiKey(): String? = null
 +    actual fun saveSeekrApiKey(apiKey: String) = Unit
++}
+diff --git a/composeApp/src/iosMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.ios.kt b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.ios.kt
+new file mode 100644
+index 000000000..3ddf91170
+--- /dev/null
++++ b/composeApp/src/iosMain/kotlin/com/nuvio/app/features/streams/StreamConnectionFit.ios.kt
+@@ -0,0 +1,10 @@
++package com.nuvio.app.features.streams
++
++internal actual object StreamConnectionFitPlatform {
++    actual val isSupported: Boolean = false
++    actual fun loadMode(): String? = null
++    actual fun saveMode(modeName: String) = Unit
++    actual fun loadSpeedMbps(): Double? = null
++    actual fun saveSpeedMbps(mbps: Double) = Unit
++    actual suspend fun measureSpeedMbps(): Double? = null
 +}

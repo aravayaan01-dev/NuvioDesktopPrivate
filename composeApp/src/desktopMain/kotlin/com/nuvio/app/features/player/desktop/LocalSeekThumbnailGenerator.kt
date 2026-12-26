@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player.desktop
 
 import co.touchlab.kermit.Logger
+import com.nuvio.app.core.storage.DesktopStorage
 import com.sun.jna.Library
 import com.sun.jna.Memory
 import com.sun.jna.Native
@@ -16,6 +17,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Collections
 import java.util.LinkedHashMap
@@ -27,29 +29,38 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
+import kotlin.math.abs
 
 /**
- * Generates seek-preview JPEG thumbnails locally when Seekr.tv is unavailable.
+ * Generates local seek-preview JPEG thumbnails when Seekr.tv is unavailable.
  *
- * Uses the already-bundled libmpv library (Windows libmpv-2.dll, macOS libmpv.2.dylib,
- * Linux libmpv.so.2) via JNA software rendering (MPV_RENDER_API_TYPE_SW) so no extra
- * binaries or native bridge recompilation are needed on Windows or macOS.
+ * Follows Nuvio Enhanced / SeekThumbs' proven strategy:
+ * - Adaptive interval (10s–25s depending on duration) instead of noisy 5s buckets
+ * - Coarse-first progressive pass (every 6th slot first) so the whole bar fills quickly while paused
+ * - Disk + memory LRU cache (DesktopStorage.cacheDir/seek-thumbs) for instant replay
+ * - MIN_PRIORITY worker + 8s cooldown after any user seek/skip/fast-forward so thumbnail reads
+ *   never fight the main video player or cause seek lag
+ * - Immediate nearest-frame fallback if exact bucket is still decoding
  *
+ * Uses the already-bundled libmpv library via JNA software rendering (MPV_RENDER_API_TYPE_SW).
  * Served only on 127.0.0.1 with a random per-session token.
  */
 internal object LocalSeekThumbnailGenerator {
     private const val THUMB_WIDTH = 320
     private const val THUMB_HEIGHT = 180
     private const val BYTES_PER_PIXEL = 4
-    private const val BUCKET_MS = 5_000L
-    private const val MAX_CACHE_ENTRIES = 120
-    private const val JPEG_QUALITY = 0.78f
+    private const val MAX_CACHE_ENTRIES = 240
+    private const val MAX_DISK_BYTES = 40L * 1024L * 1024L
+    private const val JPEG_QUALITY = 0.84f
+    private const val COARSE_STEP = 6
+    private const val SEEK_ACTIVE_COOLDOWN_MS = 8_000L
+    private const val SETTLE_AFTER_LOAD_MS = 4_000L
+    private const val NEAREST_MAX_DISTANCE_MS = 90_000L
 
     // mpv/client.h event IDs
-    private const val MPV_EVENT_NONE = 0
-    private const val MPV_EVENT_SHUTDOWN = 1
     private const val MPV_EVENT_END_FILE = 7
     private const val MPV_EVENT_FILE_LOADED = 8
+    private const val MPV_EVENT_SHUTDOWN = 1
     private const val MPV_EVENT_PLAYBACK_RESTART = 21
 
     // mpv/render.h param types
@@ -69,21 +80,35 @@ internal object LocalSeekThumbnailGenerator {
     private var serverPort: Int = 0
     private var sessionToken: String = ""
     private var currentSourceUrl: String = ""
+    private var currentSourceKey: String = ""
     private var currentHeaders: List<String> = emptyList()
     private var sourceGeneration: Long = 0L
+    private var sourceConfiguredAtMs: Long = 0L
+
     @Volatile private var generationEnabled: Boolean = true
     @Volatile private var prefetchAllowed: Boolean = false
     @Volatile private var playbackPaused: Boolean = false
+    @Volatile private var lastUserSeekMs: Long = 0L
     @Volatile private var currentPositionMs: Long = 0L
     @Volatile private var currentDurationMs: Long = 0L
     @Volatile private var prefetchScheduledGen: Long = -1L
 
     private val latestRequestId = AtomicLong(0L)
     private val worker = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "nuvio-local-seek-thumbs").apply { isDaemon = true }
+        Thread(runnable, "nuvio-local-seek-thumbs").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
     }
     private val prefetchExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "nuvio-seek-thumbs-prefetch").apply { isDaemon = true }
+        Thread(runnable, "nuvio-seek-thumbs-prefetch").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+
+    private val cacheRootDir: File by lazy {
+        DesktopStorage.cacheDir.resolve("seek-thumbs").toFile().also { it.mkdirs() }
     }
 
     private val cache: MutableMap<String, ByteArray> = Collections.synchronizedMap(
@@ -110,15 +135,38 @@ internal object LocalSeekThumbnailGenerator {
     @Volatile
     private var mpvUnavailableLogged = false
 
+    fun intervalFor(durationMs: Long): Long = when {
+        durationMs <= 15L * 60_000L -> 10_000L
+        durationMs <= 45L * 60_000L -> 15_000L
+        durationMs <= 110L * 60_000L -> 20_000L
+        else -> 25_000L
+    }
+
+    fun noteUserSeek() {
+        lastUserSeekMs = System.currentTimeMillis()
+        // Cancel any in-flight background decode so the main player gets full bandwidth & CPU.
+        latestRequestId.incrementAndGet()
+    }
+
+    private fun isSeekCooldownActive(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lastUserSeekMs < SEEK_ACTIVE_COOLDOWN_MS) return true
+        val configured = synchronized(lock) { sourceConfiguredAtMs }
+        return configured > 0L && now - configured < SETTLE_AFTER_LOAD_MS
+    }
+
     fun configureSource(sourceUrl: String, headerLines: List<String>) {
         synchronized(lock) {
             if (sourceUrl == currentSourceUrl && headerLines == currentHeaders) return
             currentSourceUrl = sourceUrl
+            currentSourceKey = hashKey(sourceUrl)
             currentHeaders = headerLines
             sourceGeneration++
+            sourceConfiguredAtMs = System.currentTimeMillis()
             prefetchScheduledGen = -1L
             cache.clear()
         }
+        pruneDiskCacheAsync()
     }
 
     fun updateGenerationState(
@@ -138,45 +186,58 @@ internal object LocalSeekThumbnailGenerator {
         if (!shouldPrefetch) return
         val gen: Long
         val srcUrl: String
+        val srcKey: String
         val headers: List<String>
         synchronized(lock) {
             if (currentSourceUrl.isBlank() || prefetchScheduledGen == sourceGeneration) return
             gen = sourceGeneration
             srcUrl = currentSourceUrl
+            srcKey = currentSourceKey
             headers = currentHeaders
             prefetchScheduledGen = gen
         }
 
-        // Nuvio Enhanced-style pause pre-generation: fill nearby & evenly spaced keyframes into cache
-        // while paused, yielding immediately if the user resumes playback or hovers to scrub.
+        // Exact SeekThumbs/Nuvio Enhanced strategy:
+        // Pass 1: near current position so immediate scrub hits are warm
+        // Pass 2: COARSE pass (every 6th slot) so the entire bar fills from 0% to 100%
+        // Pass 3: fill remaining gaps while still paused & idle
         prefetchExecutor.execute {
-            val pos = currentPositionMs
             val dur = currentDurationMs
-            val targets = buildList {
-                val offsets = listOf(0L, 15_000L, -15_000L, 45_000L, -45_000L, 90_000L, -90_000L, 180_000L, -180_000L)
-                offsets.forEach { delta ->
-                    val t = (pos + delta).coerceIn(0L, dur)
-                    add(((t + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS)
-                }
-                val step = (dur / 10L).coerceAtLeast(30_000L)
-                var cursor = step
-                while (cursor < dur && size < 16) {
-                    add(((cursor + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS)
-                    cursor += step
-                }
-            }.distinct()
+            val interval = intervalFor(dur)
+            val totalSlots = ((dur / interval).toInt() + 1).coerceAtMost(480)
+            val posSlot = (currentPositionMs / interval).toInt().coerceIn(0, (totalSlots - 1).coerceAtLeast(0))
 
-            for (targetMs in targets) {
+            val orderedSlots = LinkedHashSet<Int>()
+            for (delta in listOf(0, 1, -1, 2, -2, 4, -4, 6, -6)) {
+                val idx = posSlot + delta
+                if (idx in 0 until totalSlots) orderedSlots += idx
+            }
+            var idx = 0
+            while (idx < totalSlots) {
+                orderedSlots += idx
+                idx += COARSE_STEP
+            }
+            for (s in 0 until totalSlots) {
+                if (orderedSlots.size >= 140) break
+                orderedSlots += s
+            }
+
+            for (slot in orderedSlots) {
+                if (!prefetchAllowed || !playbackPaused || !generationEnabled) break
+                while (isSeekCooldownActive() && prefetchAllowed && playbackPaused) {
+                    runCatching { Thread.sleep(400) }
+                }
                 if (!prefetchAllowed || !playbackPaused || !generationEnabled) break
                 synchronized(lock) {
                     if (gen != sourceGeneration) return@execute
                 }
-                val cacheKey = "$gen:$targetMs"
-                if (cache.containsKey(cacheKey)) continue
+                val targetMs = (slot * interval).coerceAtMost(dur)
+                if (readCachedFrame(gen, srcKey, targetMs) != null) continue
+
                 val reqBefore = latestRequestId.get()
                 val future = CompletableFuture<ByteArray?>()
                 worker.execute {
-                    if (latestRequestId.get() != reqBefore || !prefetchAllowed) {
+                    if (latestRequestId.get() != reqBefore || !prefetchAllowed || isSeekCooldownActive()) {
                         future.complete(null)
                         return@execute
                     }
@@ -190,12 +251,12 @@ internal object LocalSeekThumbnailGenerator {
                         )
                     }.getOrNull()
                     if (jpeg != null) {
-                        cache[cacheKey] = jpeg
+                        storeCachedFrame(gen, srcKey, targetMs, jpeg)
                     }
                     future.complete(jpeg)
                 }
-                runCatching { future.get(7, TimeUnit.SECONDS) }
-                runCatching { Thread.sleep(150) }
+                runCatching { future.get(6, TimeUnit.SECONDS) }
+                runCatching { Thread.sleep(180) }
             }
         }
     }
@@ -216,8 +277,10 @@ internal object LocalSeekThumbnailGenerator {
         val gen: Long
         synchronized(lock) {
             currentSourceUrl = ""
+            currentSourceKey = ""
             currentHeaders = emptyList()
             sourceGeneration++
+            sourceConfiguredAtMs = 0L
             prefetchScheduledGen = -1L
             prefetchAllowed = false
             playbackPaused = false
@@ -232,31 +295,6 @@ internal object LocalSeekThumbnailGenerator {
         }
     }
 
-    private fun startServerLocked() {
-        runCatching {
-            val tokenBytes = ByteArray(16)
-            rng.nextBytes(tokenBytes)
-            sessionToken = tokenBytes.joinToString("") { "%02x".format(it) }
-
-            val http = HttpServer.create(
-                InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
-                8,
-            )
-            http.executor = Executors.newCachedThreadPool { r ->
-                Thread(r, "nuvio-seek-thumb-http").apply { isDaemon = true }
-            }
-            http.createContext("/thumb") { exchange -> handleThumbRequest(exchange) }
-            http.start()
-            server = http
-            serverPort = http.address.port
-            log.d { "Local seek preview server listening on 127.0.0.1:$serverPort" }
-        }.onFailure { error ->
-            log.w(error) { "Failed to start local seek preview HTTP server" }
-            server = null
-            serverPort = 0
-        }
-    }
-
     private fun handleThumbRequest(exchange: HttpExchange) {
         try {
             val params = parseQueryParams(exchange.requestURI.rawQuery.orEmpty())
@@ -265,27 +303,31 @@ internal object LocalSeekThumbnailGenerator {
 
             val expectedToken: String
             val srcUrl: String
+            val srcKey: String
             val headers: List<String>
             val gen: Long
+            val dur: Long
             synchronized(lock) {
                 expectedToken = sessionToken
                 srcUrl = currentSourceUrl
+                srcKey = currentSourceKey
                 headers = currentHeaders
                 gen = sourceGeneration
+                dur = currentDurationMs
             }
 
             if (reqToken.isBlank() || reqToken != expectedToken) {
                 sendStatus(exchange, 403)
                 return
             }
-            if (srcUrl.isBlank()) {
+            if (srcUrl.isBlank() || !generationEnabled) {
                 sendStatus(exchange, 404)
                 return
             }
 
-            val snappedMs = ((targetMs + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS
-            val cacheKey = "$gen:$snappedMs"
-            cache[cacheKey]?.let { cached ->
+            val interval = intervalFor(dur)
+            val snappedMs = ((targetMs + interval / 2L) / interval) * interval
+            readCachedFrame(gen, srcKey, snappedMs)?.let { cached ->
                 sendJpeg(exchange, cached)
                 return
             }
@@ -305,21 +347,69 @@ internal object LocalSeekThumbnailGenerator {
                     log.w(error) { "Local frame extraction failed at ${snappedMs}ms" }
                 }.getOrNull()
                 if (jpeg != null) {
-                    cache[cacheKey] = jpeg
+                    storeCachedFrame(gen, srcKey, snappedMs, jpeg)
                 }
                 future.complete(jpeg)
             }
 
-            val bytes = runCatching { future.get(8, TimeUnit.SECONDS) }.getOrNull()
+            val bytes = runCatching { future.get(6, TimeUnit.SECONDS) }.getOrNull()
             if (bytes != null && bytes.isNotEmpty()) {
                 sendJpeg(exchange, bytes)
             } else {
-                sendStatus(exchange, 204)
+                // Fall back to nearest already-cached frame so scrubbing never flashes blank.
+                val nearest = findNearestCachedFrame(gen, snappedMs)
+                if (nearest != null) {
+                    sendJpeg(exchange, nearest)
+                } else {
+                    sendStatus(exchange, 204)
+                }
             }
         } catch (_: Throwable) {
             runCatching { sendStatus(exchange, 500) }
         } finally {
             runCatching { exchange.close() }
+        }
+    }
+
+    private fun readCachedFrame(gen: Long, srcKey: String, bucketMs: Long): ByteArray? {
+        val memKey = "$gen:$bucketMs"
+        cache[memKey]?.let { return it }
+        if (srcKey.isBlank()) return null
+        val diskFile = File(File(cacheRootDir, srcKey), "$bucketMs.jpg")
+        if (diskFile.isFile && diskFile.length() > 0L) {
+            val bytes = runCatching { diskFile.readBytes() }.getOrNull() ?: return null
+            cache[memKey] = bytes
+            return bytes
+        }
+        return null
+    }
+
+    private fun storeCachedFrame(gen: Long, srcKey: String, bucketMs: Long, bytes: ByteArray) {
+        cache["$gen:$bucketMs"] = bytes
+        if (srcKey.isNotBlank()) {
+            runCatching {
+                val dir = File(cacheRootDir, srcKey)
+                dir.mkdirs()
+                File(dir, "$bucketMs.jpg").writeBytes(bytes)
+            }
+        }
+    }
+
+    private fun findNearestCachedFrame(gen: Long, targetMs: Long): ByteArray? {
+        val prefix = "$gen:"
+        var bestKey: String? = null
+        var bestDist = Long.MAX_VALUE
+        synchronized(cache) {
+            for (k in cache.keys) {
+                if (!k.startsWith(prefix)) continue
+                val ms = k.substring(prefix.length).toLongOrNull() ?: continue
+                val dist = abs(ms - targetMs)
+                if (dist < bestDist && dist <= NEAREST_MAX_DISTANCE_MS) {
+                    bestDist = dist
+                    bestKey = k
+                }
+            }
+            return bestKey?.let { cache[it] }
         }
     }
 
@@ -350,17 +440,15 @@ internal object LocalSeekThumbnailGenerator {
 
         if (requestId != latestRequestId.get()) return null
 
-        // Fast keyframe seek
         val secStr = String.format(Locale.ROOT, "%.2f", targetMs / 1000.0)
         val seekRc = lib.mpv_command(mpv, arrayOf("seek", secStr, "absolute+keyframes", null))
         if (seekRc < 0) return null
 
-        // Wait for playback restart after seek (or cancel early if a newer scrub arrives)
-        val seekDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(4_000)
+        val seekDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(3_500)
         var restarted = false
         while (System.nanoTime() < seekDeadline) {
             if (requestId != latestRequestId.get()) return null
-            val evPtr = lib.mpv_wait_event(mpv, 0.08) ?: continue
+            val evPtr = lib.mpv_wait_event(mpv, 0.06) ?: continue
             val eventId = evPtr.getInt(0)
             if (eventId == MPV_EVENT_PLAYBACK_RESTART) {
                 restarted = true
@@ -372,8 +460,7 @@ internal object LocalSeekThumbnailGenerator {
         }
         if (!restarted) return null
 
-        // Wait briefly for libmpv to mark a fresh frame ready, then render to rgb0 buffer
-        val frameDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_500)
+        val frameDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1_200)
         var attempts = 0
         while (System.nanoTime() < frameDeadline && attempts < 3) {
             if (requestId != latestRequestId.get()) return null
@@ -383,7 +470,7 @@ internal object LocalSeekThumbnailGenerator {
                 if (jpeg != null) return jpeg
                 attempts++
             }
-            Thread.sleep(50)
+            Thread.sleep(40)
         }
         return null
     }
@@ -406,11 +493,7 @@ internal object LocalSeekThumbnailGenerator {
         val otherHeaders = headerLines
             .filterNot { it.startsWith("User-Agent:", ignoreCase = true) }
             .filter { it.contains(':') }
-        lib.mpv_set_property_string(
-            mpv,
-            "http-header-fields",
-            otherHeaders.joinToString(","),
-        )
+        lib.mpv_set_property_string(mpv, "http-header-fields", otherHeaders.joinToString(","))
 
         val rc = lib.mpv_command(mpv, arrayOf("loadfile", sourceUrl, "replace", null))
         if (rc < 0) return false
@@ -421,7 +504,7 @@ internal object LocalSeekThumbnailGenerator {
             synchronized(lock) {
                 if (generation != sourceGeneration) return false
             }
-            val evPtr = lib.mpv_wait_event(mpv, 0.1) ?: continue
+            val evPtr = lib.mpv_wait_event(mpv, 0.08) ?: continue
             val eventId = evPtr.getInt(0)
             if (eventId == MPV_EVENT_FILE_LOADED) return true
             if (eventId == MPV_EVENT_END_FILE || eventId == MPV_EVENT_SHUTDOWN) return false
@@ -446,11 +529,7 @@ internal object LocalSeekThumbnailGenerator {
         params[3].data = pixelPtr
         params[4].type = MPV_RENDER_PARAM_INVALID
         params[4].data = null
-        params[0].write()
-        params[1].write()
-        params[2].write()
-        params[3].write()
-        params[4].write()
+        params.forEach { it.write() }
 
         val rc = lib.mpv_render_context_render(ctx, params[0].pointer)
         if (rc < 0) return null
@@ -458,7 +537,6 @@ internal object LocalSeekThumbnailGenerator {
         val totalBytes = rowStrideBytes * THUMB_HEIGHT
         val raw = pixelPtr.getByteArray(0, totalBytes)
 
-        // Skip completely black uninitialized frames
         var hasNonBlack = false
         val image = BufferedImage(THUMB_WIDTH, THUMB_HEIGHT, BufferedImage.TYPE_INT_RGB)
         val pixels = IntArray(THUMB_WIDTH * THUMB_HEIGHT)
@@ -479,7 +557,7 @@ internal object LocalSeekThumbnailGenerator {
         if (!hasNonBlack) return null
 
         image.setRGB(0, 0, THUMB_WIDTH, THUMB_HEIGHT, pixels, 0, THUMB_WIDTH)
-        val out = ByteArrayOutputStream(16_384)
+        val out = ByteArrayOutputStream(20_480)
         val writers = ImageIO.getImageWritersByFormatName("jpeg")
         if (writers.hasNext()) {
             val writer = writers.next()
@@ -519,20 +597,21 @@ internal object LocalSeekThumbnailGenerator {
             "hwdec" to "no",
             "pause" to "yes",
             "keep-open" to "yes",
+            "keepaspect" to "yes",
             "idle" to "yes",
             "osc" to "no",
             "osd-level" to "0",
             "terminal" to "no",
             "msg-level" to "all=no",
+            "cache" to "no",
             "sw-fast" to "yes",
             "vd-lavc-threads" to "2",
-            "vd-lavc-fast" to "yes",
-            "vd-lavc-skiploopfilter" to "all",
-            "demuxer-max-bytes" to "16MiB",
-            "demuxer-max-back-bytes" to "4MiB",
-            "demuxer-readahead-secs" to "2",
+            "vd-lavc-skiploopfilter" to "nonref",
+            "demuxer-max-bytes" to "4MiB",
+            "demuxer-max-back-bytes" to "1MiB",
+            "demuxer-readahead-secs" to "1",
             "hr-seek" to "no",
-            "network-timeout" to "8",
+            "network-timeout" to "6",
             "tls-verify" to "yes",
         )
         options.forEach { (k, v) -> lib.mpv_set_option_string(handle, k, v) }
@@ -577,8 +656,31 @@ internal object LocalSeekThumbnailGenerator {
         pixelBufferMem = rawMem
         alignedPixelPtr = rawMem.share(alignedOffset)
         rowStrideBytes = stride
-        log.d { "Initialized headless libmpv SW thumbnailer (${THUMB_WIDTH}x$THUMB_HEIGHT, stride=$stride)" }
         return true
+    }
+
+    private fun startServerLocked() {
+        runCatching {
+            val tokenBytes = ByteArray(16)
+            rng.nextBytes(tokenBytes)
+            sessionToken = tokenBytes.joinToString("") { "%02x".format(it) }
+
+            val http = HttpServer.create(
+                InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
+                8,
+            )
+            http.executor = Executors.newCachedThreadPool { r ->
+                Thread(r, "nuvio-seek-thumb-http").apply { isDaemon = true }
+            }
+            http.createContext("/thumb") { exchange -> handleThumbRequest(exchange) }
+            http.start()
+            server = http
+            serverPort = http.address.port
+        }.onFailure { error ->
+            log.w(error) { "Failed to start local seek preview HTTP server" }
+            server = null
+            serverPort = 0
+        }
     }
 
     private fun teardownMpvOnWorker() {
@@ -615,13 +717,8 @@ internal object LocalSeekThumbnailGenerator {
         for (file in candidates) {
             val loaded = runCatching {
                 Native.load(file.absolutePath, MpvLibrary::class.java)
-            }.onFailure { error ->
-                log.w(error) { "Failed to load libmpv from ${file.absolutePath}" }
             }.getOrNull()
-            if (loaded != null) {
-                log.d { "Loaded libmpv for seek thumbnails from ${file.absolutePath}" }
-                return loaded
-            }
+            if (loaded != null) return loaded
         }
 
         if (!mpvUnavailableLogged) {
@@ -629,6 +726,26 @@ internal object LocalSeekThumbnailGenerator {
             log.w { "No bundled libmpv found for local seek thumbnails (dir=${libDir?.absolutePath})" }
         }
         return null
+    }
+
+    private fun hashKey(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(StandardCharsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun pruneDiskCacheAsync() {
+        prefetchExecutor.execute {
+            runCatching {
+                val files = cacheRootDir.walkTopDown().filter { it.isFile }.toList()
+                var total = files.sumOf { it.length() }
+                if (total <= MAX_DISK_BYTES) return@runCatching
+                files.sortedBy { it.lastModified() }.forEach { f ->
+                    if (total <= MAX_DISK_BYTES) return@runCatching
+                    val len = f.length()
+                    if (f.delete()) total -= len
+                }
+            }
+        }
     }
 
     private fun parseQueryParams(rawQuery: String): Map<String, String> =

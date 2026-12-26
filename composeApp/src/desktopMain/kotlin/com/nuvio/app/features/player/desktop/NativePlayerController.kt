@@ -861,6 +861,7 @@ internal class NativePlayerController(
     }
 
     private fun fallbackSeekBy(offsetMs: Long) {
+        LocalSeekThumbnailGenerator.noteUserSeek()
         val current = handle
         if (current != 0L) {
             NativePlayerBridge.seekBy(current, offsetMs)
@@ -1155,18 +1156,21 @@ internal class NativePlayerController(
     }
 
     override fun seekTo(positionMs: Long) {
+        LocalSeekThumbnailGenerator.noteUserSeek()
         log.d { "seekTo positionMs=$positionMs handle=$handle" }
         handle.takeIf { it != 0L }?.let { nativeSeekTo(it, positionMs) }
     }
 
     override fun trySeekTo(positionMs: Long): Boolean {
         val current = handle.takeIf { it != 0L } ?: return false
+        LocalSeekThumbnailGenerator.noteUserSeek()
         log.d { "trySeekTo positionMs=$positionMs handle=$current" }
         nativeSeekTo(current, positionMs)
         return true
     }
 
     override fun seekBy(offsetMs: Long) {
+        LocalSeekThumbnailGenerator.noteUserSeek()
         log.d { "seekBy offsetMs=$offsetMs handle=$handle" }
         handle.takeIf { it != 0L }?.let { NativePlayerBridge.seekBy(it, offsetMs) }
     }

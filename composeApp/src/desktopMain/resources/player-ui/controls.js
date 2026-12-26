@@ -181,7 +181,10 @@ const sourceReloadButton = document.getElementById("sourceReloadButton");
 const sourceCloseButton = document.getElementById("sourceCloseButton");
 const sourceContextLabel = document.getElementById("sourceContextLabel");
 const sourceSearchInput = document.getElementById("sourceSearchInput");
-const sourceSmartFilterList = document.getElementById("sourceSmartFilterList");
+const sourceFiltersToggleButton = document.getElementById("sourceFiltersToggleButton");
+const sourceSortToggleButton = document.getElementById("sourceSortToggleButton");
+const sourceFiltersPopover = document.getElementById("sourceFiltersPopover");
+const sourceSortPopover = document.getElementById("sourceSortPopover");
 const sourceFilterList = document.getElementById("sourceFilterList");
 const sourceList = document.getElementById("sourceList");
 const episodesModal = document.getElementById("episodesModal");
@@ -472,40 +475,109 @@ const sourceResRank = item => {
   return 1;
 };
 
-const renderSourceSmartFilters = () => {
-  if (!sourceSmartFilterList) return;
-  sourceSmartFilterList.textContent = "";
-  const chips = [
-    { label: "4K", active: sourceSmartFilter.res === "4K", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "4K" ? "" : "4K"; } },
-    { label: "1080p", active: sourceSmartFilter.res === "1080p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "1080p" ? "" : "1080p"; } },
-    { label: "720p", active: sourceSmartFilter.res === "720p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "720p" ? "" : "720p"; } },
-    { label: "DV", active: sourceSmartFilter.dv, onClick: () => { sourceSmartFilter.dv = !sourceSmartFilter.dv; } },
-    { label: "HDR", active: sourceSmartFilter.hdr, onClick: () => { sourceSmartFilter.hdr = !sourceSmartFilter.hdr; } },
-    { label: "HEVC", active: sourceSmartFilter.hevc, onClick: () => { sourceSmartFilter.hevc = !sourceSmartFilter.hevc; } },
-    { label: "Atmos", active: sourceSmartFilter.atmos, onClick: () => { sourceSmartFilter.atmos = !sourceSmartFilter.atmos; } },
-    { label: "Cached", active: sourceSmartFilter.cached, onClick: () => { sourceSmartFilter.cached = !sourceSmartFilter.cached; } },
-    {
-      label: `Sort: ${sourceSmartFilter.sort === "default" ? "Default" : sourceSmartFilter.sort === "quality" ? "Quality" : sourceSmartFilter.sort === "smallest" ? "Smallest" : "Largest"}`,
-      active: sourceSmartFilter.sort !== "default",
-      onClick: () => {
-        const order = ["default", "quality", "smallest", "largest"];
-        sourceSmartFilter.sort = order[(order.indexOf(sourceSmartFilter.sort) + 1) % order.length];
-      },
-    },
-  ];
-  chips.forEach(def => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = `filter-chip${def.active ? " selected" : ""}`;
-    btn.textContent = def.label;
-    btn.addEventListener("click", event => {
-      event.stopPropagation();
-      def.onClick();
-      sourceList.scrollTop = 0;
-      renderSourceModal(true);
-    });
-    sourceSmartFilterList.appendChild(btn);
+let sourceFilterPopoverOpen = false;
+let sourceSortPopoverOpen = false;
+
+if (sourceFiltersToggleButton) {
+  sourceFiltersToggleButton.addEventListener("click", event => {
+    event.stopPropagation();
+    sourceFilterPopoverOpen = !sourceFilterPopoverOpen;
+    if (sourceFilterPopoverOpen) sourceSortPopoverOpen = false;
+    renderSourceSmartFilters();
   });
+}
+
+if (sourceSortToggleButton) {
+  sourceSortToggleButton.addEventListener("click", event => {
+    event.stopPropagation();
+    sourceSortPopoverOpen = !sourceSortPopoverOpen;
+    if (sourceSortPopoverOpen) sourceFilterPopoverOpen = false;
+    renderSourceSmartFilters();
+  });
+}
+
+const renderSourceSmartFilters = () => {
+  const activeFilterCount = (sourceSmartFilter.res ? 1 : 0) +
+    (sourceSmartFilter.dv ? 1 : 0) +
+    (sourceSmartFilter.hdr ? 1 : 0) +
+    (sourceSmartFilter.hevc ? 1 : 0) +
+    (sourceSmartFilter.atmos ? 1 : 0) +
+    (sourceSmartFilter.cached ? 1 : 0);
+
+  if (sourceFiltersToggleButton) {
+    sourceFiltersToggleButton.textContent = activeFilterCount > 0 ? `Filters (${activeFilterCount})` : "Filters";
+    sourceFiltersToggleButton.classList.toggle("active", activeFilterCount > 0 || sourceFilterPopoverOpen);
+  }
+  const sortLabels = { default: "Default", quality: "Quality", smallest: "Smallest", largest: "Largest" };
+  if (sourceSortToggleButton) {
+    sourceSortToggleButton.textContent = sourceSmartFilter.sort === "default" ? "Sort" : `Sort: ${sortLabels[sourceSmartFilter.sort]}`;
+    sourceSortToggleButton.classList.toggle("active", sourceSmartFilter.sort !== "default" || sourceSortPopoverOpen);
+  }
+
+  if (sourceFiltersPopover) {
+    sourceFiltersPopover.hidden = !sourceFilterPopoverOpen;
+    sourceFiltersPopover.textContent = "";
+    if (sourceFilterPopoverOpen) {
+      const chips = [
+        { label: "4K", active: sourceSmartFilter.res === "4K", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "4K" ? "" : "4K"; } },
+        { label: "1080p", active: sourceSmartFilter.res === "1080p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "1080p" ? "" : "1080p"; } },
+        { label: "720p", active: sourceSmartFilter.res === "720p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "720p" ? "" : "720p"; } },
+        { label: "DV", active: sourceSmartFilter.dv, onClick: () => { sourceSmartFilter.dv = !sourceSmartFilter.dv; } },
+        { label: "HDR", active: sourceSmartFilter.hdr, onClick: () => { sourceSmartFilter.hdr = !sourceSmartFilter.hdr; } },
+        { label: "HEVC", active: sourceSmartFilter.hevc, onClick: () => { sourceSmartFilter.hevc = !sourceSmartFilter.hevc; } },
+        { label: "Atmos", active: sourceSmartFilter.atmos, onClick: () => { sourceSmartFilter.atmos = !sourceSmartFilter.atmos; } },
+        { label: "Cached", active: sourceSmartFilter.cached, onClick: () => { sourceSmartFilter.cached = !sourceSmartFilter.cached; } },
+      ];
+      if (activeFilterCount > 0) {
+        chips.push({
+          label: "Reset",
+          active: false,
+          onClick: () => {
+            sourceSmartFilter.res = "";
+            sourceSmartFilter.dv = false;
+            sourceSmartFilter.hdr = false;
+            sourceSmartFilter.hevc = false;
+            sourceSmartFilter.atmos = false;
+            sourceSmartFilter.cached = false;
+          },
+        });
+      }
+      chips.forEach(def => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `filter-chip${def.active ? " selected" : ""}`;
+        btn.textContent = def.label;
+        btn.addEventListener("click", event => {
+          event.stopPropagation();
+          def.onClick();
+          sourceList.scrollTop = 0;
+          renderSourceModal(true);
+        });
+        sourceFiltersPopover.appendChild(btn);
+      });
+    }
+  }
+
+  if (sourceSortPopover) {
+    sourceSortPopover.hidden = !sourceSortPopoverOpen;
+    sourceSortPopover.textContent = "";
+    if (sourceSortPopoverOpen) {
+      ["default", "quality", "smallest", "largest"].forEach(mode => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `filter-chip${sourceSmartFilter.sort === mode ? " selected" : ""}`;
+        btn.textContent = sortLabels[mode];
+        btn.addEventListener("click", event => {
+          event.stopPropagation();
+          sourceSmartFilter.sort = mode;
+          sourceSortPopoverOpen = false;
+          sourceList.scrollTop = 0;
+          renderSourceModal(true);
+        });
+        sourceSortPopover.appendChild(btn);
+      });
+    }
+  }
 };
 let sourceVirtualKey = "";
 let sourceVirtualItems = [];
@@ -5023,6 +5095,13 @@ function drawImageToSeekCanvas(img, sx, sy, sw, sh) {
   seekPreviewCanvas.hidden = false;
 }
 
+function localThumbIntervalMs(durationMs) {
+  if (durationMs <= 15 * 60000) return 10000;
+  if (durationMs <= 45 * 60000) return 15000;
+  if (durationMs <= 110 * 60000) return 20000;
+  return 25000;
+}
+
 function requestLocalSeekThumb(targetMs) {
   if (!localPreviewUrl) {
     if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "none";
@@ -5030,12 +5109,14 @@ function requestLocalSeekThumb(targetMs) {
     return;
   }
 
-  const bucketMs = Math.round(targetMs / 5000) * 5000;
+  const durationMs = Math.max(0, Number(state.durationMs) || 0);
+  const intervalMs = localThumbIntervalMs(durationMs);
+  const bucketMs = Math.round(targetMs / intervalMs) * intervalMs;
   const cachedBlobUrl = localThumbCache.get(bucketMs);
   if (cachedBlobUrl) {
     const cachedImg = new Image();
     cachedImg.onload = () => {
-      if (Math.round(currentPreviewTargetMs / 5000) * 5000 !== bucketMs) return;
+      if (Math.round(currentPreviewTargetMs / intervalMs) * intervalMs !== bucketMs) return;
       drawImageToSeekCanvas(cachedImg, 0, 0, 0, 0);
       if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
       hideSeekPreviewSpinner();
@@ -5058,14 +5139,14 @@ function requestLocalSeekThumb(targetMs) {
       const url = `${localPreviewUrl}&ms=${encodeURIComponent(String(bucketMs))}`;
       const res = await fetch(url, { signal: controller.signal });
       if (!res.ok || res.status === 204) {
-        if (Math.round(currentPreviewTargetMs / 5000) * 5000 === bucketMs) {
+        if (Math.round(currentPreviewTargetMs / intervalMs) * intervalMs === bucketMs) {
           hideSeekPreviewSpinner();
         }
         return;
       }
       const blob = await res.blob();
       const blobUrl = URL.createObjectURL(blob);
-      if (localThumbCache.size >= 120) {
+      if (localThumbCache.size >= 240) {
         const oldestKey = localThumbCache.keys().next().value;
         const oldestUrl = localThumbCache.get(oldestKey);
         localThumbCache.delete(oldestKey);
@@ -5077,13 +5158,13 @@ function requestLocalSeekThumb(targetMs) {
 
       const img = new Image();
       img.onload = () => {
-        if (Math.round(currentPreviewTargetMs / 5000) * 5000 !== bucketMs) return;
+        if (Math.round(currentPreviewTargetMs / intervalMs) * intervalMs !== bucketMs) return;
         drawImageToSeekCanvas(img, 0, 0, 0, 0);
         if (seekPreviewThumbContainer) seekPreviewThumbContainer.style.display = "flex";
         hideSeekPreviewSpinner();
       };
       img.onerror = () => {
-        if (Math.round(currentPreviewTargetMs / 5000) * 5000 === bucketMs) {
+        if (Math.round(currentPreviewTargetMs / intervalMs) * intervalMs === bucketMs) {
           hideSeekPreviewSpinner();
         }
       };
