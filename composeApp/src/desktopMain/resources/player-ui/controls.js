@@ -142,6 +142,10 @@ const backgroundOpacityValue = document.getElementById("backgroundOpacityValue")
 const backgroundOpacityMinus = document.getElementById("backgroundOpacityMinus");
 const backgroundOpacityPlus = document.getElementById("backgroundOpacityPlus");
 const outlineColorSection = document.getElementById("outlineColorSection");
+const outlineWidthSection = document.getElementById("outlineWidthSection");
+const outlineWidthValue = document.getElementById("outlineWidthValue");
+const outlineWidthMinus = document.getElementById("outlineWidthMinus");
+const outlineWidthPlus = document.getElementById("outlineWidthPlus");
 const shadowOpacitySection = document.getElementById("shadowOpacitySection");
 const shadowSizeSection = document.getElementById("shadowSizeSection");
 let fontPickerOpen = false;
@@ -168,6 +172,7 @@ const textOpacityMinus = document.getElementById("textOpacityMinus");
 const textOpacityValue = document.getElementById("textOpacityValue");
 const textOpacityPlus = document.getElementById("textOpacityPlus");
 const outlineColorLabel = document.getElementById("outlineColorLabel");
+const outlineWidthLabel = document.getElementById("outlineWidthLabel");
 const outlineColorSwatches = document.getElementById("outlineColorSwatches");
 const subtitleStyleReset = document.getElementById("subtitleStyleReset");
 const sourceModal = document.getElementById("sourceModal");
@@ -303,6 +308,7 @@ let state = {
   colorLabel: "Color",
   textOpacityLabel: "Text Opacity",
   outlineColorLabel: "Outline Color",
+  outlineWidthLabel: "Outline width",
   noSubtitleLinesFoundLabel: "No subtitle lines found",
   resetDefaultsLabel: "Reset Defaults",
   onLabel: "On",
@@ -399,6 +405,7 @@ let state = {
   subtitleStyle: {
     textColor: "#FFFFFFFF",
     outlineColor: "#FF000000",
+    outlineWidth: 2,
     outlineEnabled: true,
     bold: false,
     fontSizeSp: 18,
@@ -1566,6 +1573,8 @@ const renderSubtitleStylePanel = () => {
   const textAlpha = Math.round((parseArgb(style.textColor).alpha / 255) * 100);
   textOpacityValue.textContent = `${textAlpha}%`;
   outlineColorLabel.textContent = state.outlineColorLabel || "Outline Color";
+  outlineWidthLabel.textContent = state.outlineWidthLabel || "Outline width";
+  outlineWidthValue.textContent = String(Number(style.outlineWidth) || 2);
   subtitleStyleReset.textContent = state.resetDefaultsLabel || "Reset Defaults";
   subtitleFontLabel.textContent = state.fontLabel || "Font";
   const activeFont = (state.subtitleFonts || []).find(font => font.id === (style.fontId || "default"));
@@ -1585,6 +1594,7 @@ const renderSubtitleStylePanel = () => {
   backgroundOpacityValue.textContent = `${Math.round((parseArgb(style.backgroundColor).alpha / 255) * 100)}%`;
   renderSwatches(backgroundColorSwatches, state.subtitleColorSwatches, style.backgroundColor, "subtitleBackgroundColor");
   outlineColorSection.hidden = !style.outlineEnabled;
+  outlineWidthSection.hidden = !style.outlineEnabled;
   shadowOpacitySection.hidden = !style.shadowEnabled;
   shadowSizeSection.hidden = !style.shadowEnabled;
   renderAutoSyncCues();
@@ -1735,7 +1745,8 @@ filterRows.forEach(filterRow => {
   };
 
   filterRow.addEventListener("pointerdown", (event) => {
-    if (event.button == 0) prepareDrag(event);
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    prepareDrag(event);
   });
   filterRow.addEventListener("pointermove", drag);
   filterRow.addEventListener("pointerup", clearDrag);
@@ -3415,6 +3426,14 @@ backgroundOpacityPlus.addEventListener("click", event => {
   const style = state.subtitleStyle || {};
   send("subtitleBackgroundOpacity", Math.min(100, Math.round((parseArgb(style.backgroundColor).alpha / 255) * 100) + 5));
 });
+outlineWidthMinus.addEventListener("click", event => {
+  event.stopPropagation();
+  send("subtitleOutlineWidthDelta", -1);
+});
+outlineWidthPlus.addEventListener("click", event => {
+  event.stopPropagation();
+  send("subtitleOutlineWidthDelta", 1);
+});
 subtitleFontRow.addEventListener("click", event => {
   event.stopPropagation();
   setFontPickerOpen(true);
@@ -3604,14 +3623,15 @@ skipPrompt.addEventListener("click", event => {
   send("skipInterval", 0);
 });
 
-nextEpisodeCardStartRight =
+let nextEpisodeCardStartRight =
   Number(getComputedStyle(nextEpisodeCard).getPropertyValue("--hp").replace(/[^0-9.-]/g, ''));
-nextEpisodeCardStartX = null;
-nextEpisodeCardPointerId = null;
-nextEpisodeCardDragging = false;
+let nextEpisodeCardStartX = null;
+let nextEpisodeCardPointerId = null;
+let nextEpisodeCardDragging = false;
 
 nextEpisodeCard.addEventListener("pointerdown", event => {
-  if (event.button == 0) nextEpisodeCardStartX = event.screenX;
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  nextEpisodeCardStartX = event.screenX;
 });
 
 nextEpisodeCard.addEventListener("pointermove", event => {
@@ -3639,10 +3659,12 @@ const checkNextEpisodeCardClickType = (event) => {
       dismissed = true;
       send("dismissNextEpisode", 0);
     }
-  } else if (event && event.button == 0 && state.nextEpisodeExitLabel && event.target.closest("#nextEpisodeExit")) {
-    send("exitStillWatching", 0);
-  } else if (event && event.button == 0 && state.nextEpisodePlayable) {
-    send("playNextEpisode", 0);
+  } else if (event && (event.pointerType !== "mouse" || event.button === 0)) {
+    if (state.nextEpisodeExitLabel && event.target.closest("#nextEpisodeExit")) {
+      send("exitStillWatching", 0);
+    } else if (state.nextEpisodePlayable) {
+      send("playNextEpisode", 0);
+    }
   }
   clearNextEpisodeCardDrag(event, dismissed);
 };
