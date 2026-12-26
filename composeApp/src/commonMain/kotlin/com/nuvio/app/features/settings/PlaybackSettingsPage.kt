@@ -8,8 +8,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.streams.StreamConnectionFitPlatform
+import com.nuvio.app.features.streams.StreamConnectionFitRepository
 import com.nuvio.app.isIos
 import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.settings_playback_connection_fit_description
+import nuvio.composeapp.generated.resources.settings_playback_connection_fit_title
 import nuvio.composeapp.generated.resources.settings_playback_seek_previews_description
 import nuvio.composeapp.generated.resources.settings_playback_seek_previews_title
 import org.jetbrains.compose.resources.stringResource
@@ -28,9 +32,16 @@ internal fun LazyListScope.playbackSettingsContent(
             SettingsPage.Playback -> {
                 val sections = visiblePlaybackSections(isIos, settings.androidPlaybackEngine, P2pSettingsRepository.isVisible)
                 var showSeekPreviewDialog by remember { mutableStateOf(false) }
+                var showConnectionFitDialog by remember { mutableStateOf(false) }
                 if (SeekPreviewSettingsPlatform.isSupported) {
                     remember {
                         SeekPreviewRepository.ensureLoaded()
+                        true
+                    }
+                }
+                if (StreamConnectionFitPlatform.isSupported) {
+                    remember {
+                        StreamConnectionFitRepository.ensureLoaded()
                         true
                     }
                 }
@@ -43,20 +54,34 @@ internal fun LazyListScope.playbackSettingsContent(
                             isTablet = isTablet,
                             onClick = { onPageChange(section.page) },
                         )
-                    }
-                    if (SeekPreviewSettingsPlatform.isSupported) {
-                        SettingsGroupDivider(isTablet = isTablet)
-                        SettingsNavigationRow(
-                            title = stringResource(Res.string.settings_playback_seek_previews_title),
-                            description = stringResource(Res.string.settings_playback_seek_previews_description),
-                            isTablet = isTablet,
-                            onClick = { showSeekPreviewDialog = true },
-                        )
+                        if (SeekPreviewSettingsPlatform.isSupported && section == PlaybackSection.Subtitles) {
+                            SettingsGroupDivider(isTablet = isTablet)
+                            SettingsNavigationRow(
+                                title = stringResource(Res.string.settings_playback_seek_previews_title),
+                                description = stringResource(Res.string.settings_playback_seek_previews_description),
+                                isTablet = isTablet,
+                                onClick = { showSeekPreviewDialog = true },
+                            )
+                        }
+                        if (StreamConnectionFitPlatform.isSupported && section == PlaybackSection.StreamSelection) {
+                            SettingsGroupDivider(isTablet = isTablet)
+                            SettingsNavigationRow(
+                                title = stringResource(Res.string.settings_playback_connection_fit_title),
+                                description = stringResource(Res.string.settings_playback_connection_fit_description),
+                                isTablet = isTablet,
+                                onClick = { showConnectionFitDialog = true },
+                            )
+                        }
                     }
                 }
                 if (showSeekPreviewDialog) {
                     SeekPreviewSettingsDialog(
                         onDismiss = { showSeekPreviewDialog = false },
+                    )
+                }
+                if (showConnectionFitDialog) {
+                    StreamConnectionFitSettingsDialog(
+                        onDismiss = { showConnectionFitDialog = false },
                     )
                 }
             }

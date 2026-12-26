@@ -2802,9 +2802,13 @@
     </plurals>
     <string name="player_android_libmpv_output_gpu_next_desc">Modern libmpv renderer with higher quality processing.</string>
     <string name="player_android_libmpv_output_gpu_desc">Compatibility renderer for devices that have issues with GPU next.</string>
-    <string name="settings_playback_seek_previews_title">Seek preview thumbnails</string>
-    <string name="settings_playback_seek_previews_description">Use Seekr when available, or generate thumbnails locally while scrubbing</string>
-    <string name="settings_playback_seek_previews_enable">Enable seek previews</string>
+    <string name="settings_playback_seek_previews_title">Seek Previews</string>
+    <string name="settings_playback_seek_previews_description">Use Seekr when available, or generate thumbnails locally while paused or scrubbing</string>
+    <string name="settings_playback_seek_previews_enable">Enable Seek Previews</string>
+    <string name="settings_playback_seek_previews_generate_title">Generate seek previews locally</string>
+    <string name="settings_playback_seek_previews_generate_desc">Pre-generate while paused and decode frames while scrubbing if Seekr is unavailable</string>
     <string name="settings_playback_seek_previews_seekr_key">Seekr API key (optional)</string>
-    <string name="settings_playback_seek_previews_help">Uses Seekr.tv sprite sheets when a key is entered and the title is available. Otherwise thumbnails are generated locally from the stream.</string>
+    <string name="settings_playback_seek_previews_help">Uses Seekr.tv sprite sheets when a valid key is entered and the title is available. Otherwise thumbnails are generated locally from the stream when enabled.</string>
+    <string name="settings_playback_connection_fit_title">Connection &amp; heavy streams</string>
+    <string name="settings_playback_connection_fit_description">Push down or hide streams likely too heavy for your connection speed</string>
 </resources>

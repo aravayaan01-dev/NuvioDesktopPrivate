@@ -779,7 +779,23 @@ internal fun StreamList(
     resumeProgressFraction: Float?,
     modifier: Modifier = Modifier,
 ) {
-    val filteredGroups = uiState.filteredGroups
+    val rawFilteredGroups = uiState.filteredGroups
+    var desktopFilter by remember { mutableStateOf(DesktopStreamFilterState()) }
+    val connectionFitState by remember {
+        StreamConnectionFitRepository.ensureLoaded()
+        StreamConnectionFitRepository.state
+    }.collectAsStateWithLifecycle()
+    val filteredGroups = remember(rawFilteredGroups, desktopFilter, connectionFitState) {
+        rawFilteredGroups.mapNotNull { group ->
+            val matched = DesktopStreamFiltering.apply(group.streams, desktopFilter)
+            when {
+                matched.isNotEmpty() -> group.copy(streams = matched)
+                group.isLoading -> group.copy(streams = emptyList())
+                desktopFilter.activeCount == 0 && group.streams.isEmpty() -> group
+                else -> null
+            }
+        }
+    }
     val hasGroups = filteredGroups.isNotEmpty()
     val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
@@ -808,7 +824,12 @@ internal fun StreamList(
     }
 
     CompositionLocalProvider(LocalStreamSizeLabelFormat provides formatStreamSize) {
-    Box(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        DesktopStreamFilterBar(
+            filter = desktopFilter,
+            onFilterChange = { desktopFilter = it },
+        )
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -904,6 +925,7 @@ internal fun StreamList(
                 .fillMaxHeight()
                 .padding(vertical = 8.dp, horizontal = 4.dp),
         )
+    }
     }
     }
 }

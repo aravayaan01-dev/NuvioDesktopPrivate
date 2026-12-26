@@ -133,6 +133,7 @@ data class PlayerControlsState(
     val isSeries: Boolean = false,
     val seasonNumber: Int? = null,
     val episodeNumber: Int? = null,
+    val heavyStreamMode: String = "PUSH_DOWN",
     val title: String = "",
     val episodeText: String = "",
     val streamTitle: String = "",
@@ -388,6 +389,9 @@ data class PlayerControlSourceItem(
     val badges: List<PlayerControlSourceBadgeItem> = emptyList(),
     val formattedSize: String = "",
     val badgePlacement: String = "BOTTOM",
+    val isHeavy: Boolean = false,
+    val sizeBytes: Long = 0L,
+    val isCached: Boolean = false,
 )
 
 data class PlayerControlEpisodeItem(

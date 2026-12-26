@@ -337,6 +337,10 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
     val isSeriesContent = (contentType ?: parentMetaType)?.lowercase() in setOf("series", "tv", "show") || isSeries
     val effectiveSeason = activeSeasonNumber ?: seasonNumber
     val effectiveEpisode = activeEpisodeNumber ?: episodeNumber
+    val heavyStreamMode = remember {
+        com.nuvio.app.features.streams.StreamConnectionFitRepository.ensureLoaded()
+        com.nuvio.app.features.streams.StreamConnectionFitRepository.state
+    }.collectAsStateWithLifecycle().value.mode.name
     val playerControlsState = PlayerControlsState(
         videoId = activeVideoId.orEmpty(),
         imdbId = resolvedImdbId,
@@ -344,6 +348,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi(
         isSeries = isSeriesContent,
         seasonNumber = effectiveSeason,
         episodeNumber = effectiveEpisode,
+        heavyStreamMode = heavyStreamMode,
         chapters = controlChapters,
         chapterTitleEnabled = playerSettingsUiState.chapterTitleEnabled,
         chaptersLabel = stringResource(Res.string.compose_player_chapters),
@@ -1790,6 +1795,9 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
             },
             formattedSize = if (showFileSizeBadges) formatStreamVideoSize(stream.behaviorHints.videoSize) else "",
             badgePlacement = badgePlacement,
+            isHeavy = com.nuvio.app.features.streams.StreamConnectionFitRepository.isHeavy(stream),
+            sizeBytes = com.nuvio.app.features.streams.StreamConnectionFitRepository.estimateSizeBytes(stream) ?: 0L,
+            isCached = stream.isCachedDebridTorrentStream,
         )
     }
 }

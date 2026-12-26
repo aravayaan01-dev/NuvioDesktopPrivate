@@ -135,7 +135,8 @@ internal object SeekrPreviewManager {
         }
 
         val hasSeriesInfo = (isSeries || (sNum != null && epNum != null)) && sNum != null && epNum != null
-        val durationBucket = Math.round(durationMs / 30000.0)
+        // 5s bucket matches NuvioTV-Reshaped so refined demuxer durations trigger a fresh accurate scale lookup.
+        val durationBucket = durationMs / 5_000L
         val keyHash = trimmedKey.hashCode()
         val lookupKey = "${cleanImdbId}_${cleanTmdbId}_${hasSeriesInfo}_${sNum}_${epNum}_${durationBucket}_$keyHash"
 
@@ -293,7 +294,7 @@ internal object SeekrPreviewManager {
             }
             i++
         }
-        return cues
+        return cues.sortedBy { it.startMs }
     }
 
     private fun parseVttTimestamp(timeStr: String): Long {

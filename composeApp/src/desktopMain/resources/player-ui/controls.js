@@ -180,6 +180,8 @@ const sourcePanelTitle = document.getElementById("sourcePanelTitle");
 const sourceReloadButton = document.getElementById("sourceReloadButton");
 const sourceCloseButton = document.getElementById("sourceCloseButton");
 const sourceContextLabel = document.getElementById("sourceContextLabel");
+const sourceSearchInput = document.getElementById("sourceSearchInput");
+const sourceSmartFilterList = document.getElementById("sourceSmartFilterList");
 const sourceFilterList = document.getElementById("sourceFilterList");
 const sourceList = document.getElementById("sourceList");
 const episodesModal = document.getElementById("episodesModal");
@@ -425,6 +427,86 @@ let activeModal = "";
 let pressedButton = null;
 let focusedActionCommand = "";
 let sourceFilterId = "";
+let sourceSearchQuery = "";
+let sourceSmartFilter = {
+  res: "",
+  dv: false,
+  hdr: false,
+  hevc: false,
+  atmos: false,
+  cached: false,
+  sort: "default",
+};
+
+if (sourceSearchInput) {
+  sourceSearchInput.addEventListener("input", () => {
+    sourceSearchQuery = sourceSearchInput.value || "";
+    sourceList.scrollTop = 0;
+    renderSourceModal(true);
+  });
+  ["keydown", "keyup", "keypress"].forEach(type => {
+    sourceSearchInput.addEventListener(type, event => event.stopPropagation());
+  });
+}
+
+const sourceItemMatchesSmartFilter = item => {
+  const hay = `${item.label || ""} ${item.subtitle || ""} ${item.addonName || ""} ${(Array.isArray(item.badges) ? item.badges.map(b => b && b.name || "").join(" ") : "")}`.toLowerCase();
+  const q = sourceSearchQuery.trim().toLowerCase();
+  if (q && !hay.includes(q)) return false;
+  if (sourceSmartFilter.res === "4K" && !/(?<![a-z0-9])(2160p|4k|uhd|3840x2160)(?![a-z0-9])/.test(hay)) return false;
+  if (sourceSmartFilter.res === "1080p" && !/(?<![a-z0-9])(1080p|1080i|fhd|1920x1080)(?![a-z0-9])/.test(hay)) return false;
+  if (sourceSmartFilter.res === "720p" && !/(?<![a-z0-9])(720p|1280x720)(?![a-z0-9])/.test(hay)) return false;
+  if (sourceSmartFilter.dv && !/(?<![a-z0-9])(dv|dovi|dolby ?vision)(?![a-z0-9])/.test(hay)) return false;
+  if (sourceSmartFilter.hdr && !/(?<![a-z0-9])(hdr10\+?|hdr|hlg|dv|dovi|dolby ?vision)(?![a-z0-9])/.test(hay)) return false;
+  if (sourceSmartFilter.hevc && !/(?<![a-z0-9])(hevc|x265|h\.? ?265)(?![a-z0-9])/.test(hay)) return false;
+  if (sourceSmartFilter.atmos && !/(?<![a-z0-9])atmos(?![a-z0-9])/.test(hay)) return false;
+  if (sourceSmartFilter.cached && !(item.isCached || /(⚡|\+\]|(?<![a-z0-9])(instant|cached)(?![a-z0-9]))/.test(hay))) return false;
+  return true;
+};
+
+const sourceResRank = item => {
+  const hay = `${item.label || ""} ${item.subtitle || ""}`.toLowerCase();
+  if (/(2160p|4k|uhd)/.test(hay)) return 4;
+  if (/(1080p|fhd)/.test(hay)) return 3;
+  if (/(720p)/.test(hay)) return 2;
+  return 1;
+};
+
+const renderSourceSmartFilters = () => {
+  if (!sourceSmartFilterList) return;
+  sourceSmartFilterList.textContent = "";
+  const chips = [
+    { label: "4K", active: sourceSmartFilter.res === "4K", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "4K" ? "" : "4K"; } },
+    { label: "1080p", active: sourceSmartFilter.res === "1080p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "1080p" ? "" : "1080p"; } },
+    { label: "720p", active: sourceSmartFilter.res === "720p", onClick: () => { sourceSmartFilter.res = sourceSmartFilter.res === "720p" ? "" : "720p"; } },
+    { label: "DV", active: sourceSmartFilter.dv, onClick: () => { sourceSmartFilter.dv = !sourceSmartFilter.dv; } },
+    { label: "HDR", active: sourceSmartFilter.hdr, onClick: () => { sourceSmartFilter.hdr = !sourceSmartFilter.hdr; } },
+    { label: "HEVC", active: sourceSmartFilter.hevc, onClick: () => { sourceSmartFilter.hevc = !sourceSmartFilter.hevc; } },
+    { label: "Atmos", active: sourceSmartFilter.atmos, onClick: () => { sourceSmartFilter.atmos = !sourceSmartFilter.atmos; } },
+    { label: "Cached", active: sourceSmartFilter.cached, onClick: () => { sourceSmartFilter.cached = !sourceSmartFilter.cached; } },
+    {
+      label: `Sort: ${sourceSmartFilter.sort === "default" ? "Default" : sourceSmartFilter.sort === "quality" ? "Quality" : sourceSmartFilter.sort === "smallest" ? "Smallest" : "Largest"}`,
+      active: sourceSmartFilter.sort !== "default",
+      onClick: () => {
+        const order = ["default", "quality", "smallest", "largest"];
+        sourceSmartFilter.sort = order[(order.indexOf(sourceSmartFilter.sort) + 1) % order.length];
+      },
+    },
+  ];
+  chips.forEach(def => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `filter-chip${def.active ? " selected" : ""}`;
+    btn.textContent = def.label;
+    btn.addEventListener("click", event => {
+      event.stopPropagation();
+      def.onClick();
+      sourceList.scrollTop = 0;
+      renderSourceModal(true);
+    });
+    sourceSmartFilterList.appendChild(btn);
+  });
+};
 let sourceVirtualKey = "";
 let sourceVirtualItems = [];
 let sourceVirtualHeights = [];
@@ -1895,6 +1977,12 @@ const buildSourceRow = (item, onSelect) => {
     chip.textContent = state.playingLabel || "Playing";
     top.appendChild(chip);
   }
+  if (item.isHeavy && state.heavyStreamMode !== "OFF") {
+    const heavyChip = document.createElement("span");
+    heavyChip.className = "status-chip heavy-chip";
+    heavyChip.textContent = "Heavy";
+    top.appendChild(heavyChip);
+  }
 
   let subtitle = null;
   if (item.subtitle) {
@@ -2059,11 +2147,29 @@ const renderSourceModal = (modalOpened = false) => {
     });
   }
 
+  renderSourceSmartFilters();
   sourceList.textContent = "";
   sourceList.classList.remove("virtualized");
   let items = normalizeItems(state.sourceItems);
   if (sourceFilterId) {
     items = items.filter(item => String(item.filterId || "") === sourceFilterId);
+  }
+  items = items.filter(sourceItemMatchesSmartFilter);
+  if (state.heavyStreamMode === "HIDE") {
+    items = items.filter(item => !item.isHeavy);
+  }
+  if (sourceSmartFilter.sort === "quality") {
+    items = items.slice().sort((a, b) => sourceResRank(b) - sourceResRank(a));
+  } else if (sourceSmartFilter.sort === "smallest") {
+    items = items.slice().sort((a, b) => (a.sizeBytes > 0 ? a.sizeBytes : Number.MAX_SAFE_INTEGER) - (b.sizeBytes > 0 ? b.sizeBytes : Number.MAX_SAFE_INTEGER));
+  } else if (sourceSmartFilter.sort === "largest") {
+    items = items.slice().sort((a, b) => (b.sizeBytes || 0) - (a.sizeBytes || 0));
+  }
+  if (state.heavyStreamMode === "PUSH_DOWN") {
+    const normal = [];
+    const heavy = [];
+    items.forEach(item => (item.isHeavy ? heavy : normal).push(item));
+    items = normal.concat(heavy);
   }
   if (items.length === 0) {
     sourceVirtualItems = [];
@@ -4753,6 +4859,8 @@ let currentPreviewTargetMs = 0;
 
 function resetSeekPreviewCaches() {
   seekrSheetImages = {};
+  seekrWarmQueue = [];
+  seekrWarmActive = 0;
   localThumbCache.forEach(url => {
     try { URL.revokeObjectURL(url); } catch (_) {}
   });
@@ -4767,23 +4875,100 @@ function resetSeekPreviewCaches() {
   }
 }
 
-function preloadSeekrSheets(cues) {
-  if (!Array.isArray(cues) || cues.length === 0) return;
-  const uniqueUrls = [...new Set(cues.map(c => c.sheetUrl).filter(Boolean))].slice(0, 4);
-  uniqueUrls.forEach(url => {
-    if (seekrSheetImages[url]) return;
+let seekrWarmQueue = [];
+let seekrWarmActive = 0;
+
+function warmSeekrSheetUrl(url, highPriority = false) {
+  if (!url || seekrSheetImages[url]) return;
+  if (highPriority) {
+    loadSeekrSheetNow(url);
+    return;
+  }
+  if (!seekrWarmQueue.includes(url)) {
+    seekrWarmQueue.push(url);
+  }
+  pumpSeekrWarmQueue();
+}
+
+function loadSeekrSheetNow(url) {
+  if (!url || seekrSheetImages[url]) return;
+  const img = new Image();
+  img.decoding = "async";
+  img.onload = () => {
+    if (seekPreviewTooltip && !seekPreviewTooltip.hidden) {
+      renderSeekPreview(currentPreviewTargetMs);
+    }
+  };
+  img.onerror = () => {
+    img._hasError = true;
+  };
+  img.src = url;
+  seekrSheetImages[url] = img;
+}
+
+function pumpSeekrWarmQueue() {
+  while (seekrWarmActive < 3 && seekrWarmQueue.length > 0) {
+    const url = seekrWarmQueue.shift();
+    if (!url || seekrSheetImages[url]) continue;
+    seekrWarmActive++;
     const img = new Image();
-    img.onload = () => {
+    img.decoding = "async";
+    const done = () => {
+      seekrWarmActive = Math.max(0, seekrWarmActive - 1);
       if (seekPreviewTooltip && !seekPreviewTooltip.hidden) {
         renderSeekPreview(currentPreviewTargetMs);
       }
+      pumpSeekrWarmQueue();
     };
+    img.onload = done;
     img.onerror = () => {
       img._hasError = true;
+      done();
     };
     img.src = url;
     seekrSheetImages[url] = img;
-  });
+  }
+}
+
+function preloadSeekrSheets(cues) {
+  if (!Array.isArray(cues) || cues.length === 0) return;
+  const uniqueUrls = [...new Set(cues.map(c => c.sheetUrl).filter(Boolean))];
+  // Load first 2 immediately, then gently warm the rest so scrubbing anywhere in the movie is instant.
+  uniqueUrls.slice(0, 2).forEach(url => warmSeekrSheetUrl(url, true));
+  uniqueUrls.slice(2).forEach(url => warmSeekrSheetUrl(url, false));
+}
+
+function findSeekrCueIndex(cues, sourceMs) {
+  if (!Array.isArray(cues) || cues.length === 0) return -1;
+  let lo = 0;
+  let hi = cues.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const c = cues[mid];
+    if (sourceMs < c.startMs) {
+      hi = mid - 1;
+    } else if (sourceMs >= c.endMs) {
+      lo = mid + 1;
+    } else {
+      return mid;
+    }
+  }
+  const candA = cues[lo];
+  const candB = cues[hi];
+  if (!candA) return hi >= 0 ? hi : -1;
+  if (!candB) return lo < cues.length ? lo : -1;
+  const midA = (candA.startMs + candA.endMs) * 0.5;
+  const midB = (candB.startMs + candB.endMs) * 0.5;
+  return Math.abs(midA - sourceMs) <= Math.abs(midB - sourceMs) ? lo : hi;
+}
+
+function warmSeekrAroundIndex(cues, index) {
+  for (let i = Math.max(0, index - 2); i <= Math.min(cues.length - 1, index + 2); i++) {
+    const url = cues[i] && cues[i].sheetUrl;
+    if (url && !seekrSheetImages[url]) {
+      warmSeekrSheetUrl(url, true);
+    }
+  }
 }
 
 function syncSeekPreviewState(nextState) {
@@ -4918,19 +5103,13 @@ function renderSeekPreview(targetMs) {
     return;
   }
 
-  // 1. Seekr.tv sprite sheets when available
+  // 1. Seekr.tv sprite sheets when available (binary search + neighbor warm-up, matching NuvioTV-Reshaped)
   if (seekrStatus === "ready" && seekrCues.length > 0) {
     const sourceMs = Math.round(targetMs / (seekrScale || 1.0));
-    let cue = seekrCues.find(c => sourceMs >= c.startMs && sourceMs <= c.endMs);
-    if (!cue) {
-      let minDiff = Infinity;
-      for (let i = 0; i < seekrCues.length; i++) {
-        const diff = Math.abs(seekrCues[i].startMs - sourceMs);
-        if (diff < minDiff) {
-          minDiff = diff;
-          cue = seekrCues[i];
-        }
-      }
+    const cueIdx = findSeekrCueIndex(seekrCues, sourceMs);
+    const cue = cueIdx >= 0 ? seekrCues[cueIdx] : null;
+    if (cueIdx >= 0) {
+      warmSeekrAroundIndex(seekrCues, cueIdx);
     }
     if (cue) {
       let sheetImg = seekrSheetImages[cue.sheetUrl];
@@ -4981,7 +5160,10 @@ if (seek && seekPreviewTooltip) {
     if (durationMs <= 0) return;
     const rect = seek.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const posFraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    // Account for native range thumb radius (~8px) so hover timestamp & preview align accurately across the bar.
+    const inset = Math.min(8, rect.width * 0.02);
+    const usableWidth = Math.max(1, rect.width - inset * 2);
+    const posFraction = Math.max(0, Math.min(1, (e.clientX - rect.left - inset) / usableWidth));
     const targetMs = Math.round(posFraction * durationMs);
 
     const halfWidth = 170;

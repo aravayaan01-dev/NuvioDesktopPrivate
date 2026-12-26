@@ -71,10 +71,19 @@ internal object LocalSeekThumbnailGenerator {
     private var currentSourceUrl: String = ""
     private var currentHeaders: List<String> = emptyList()
     private var sourceGeneration: Long = 0L
+    @Volatile private var generationEnabled: Boolean = true
+    @Volatile private var prefetchAllowed: Boolean = false
+    @Volatile private var playbackPaused: Boolean = false
+    @Volatile private var currentPositionMs: Long = 0L
+    @Volatile private var currentDurationMs: Long = 0L
+    @Volatile private var prefetchScheduledGen: Long = -1L
 
     private val latestRequestId = AtomicLong(0L)
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "nuvio-local-seek-thumbs").apply { isDaemon = true }
+    }
+    private val prefetchExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "nuvio-seek-thumbs-prefetch").apply { isDaemon = true }
     }
 
     private val cache: MutableMap<String, ByteArray> = Collections.synchronizedMap(
@@ -107,11 +116,92 @@ internal object LocalSeekThumbnailGenerator {
             currentSourceUrl = sourceUrl
             currentHeaders = headerLines
             sourceGeneration++
+            prefetchScheduledGen = -1L
             cache.clear()
         }
     }
 
+    fun updateGenerationState(
+        generateLocally: Boolean,
+        seekrUnavailable: Boolean,
+        isPaused: Boolean,
+        positionMs: Long,
+        durationMs: Long,
+    ) {
+        generationEnabled = generateLocally
+        val shouldPrefetch = generateLocally && seekrUnavailable && isPaused && durationMs > 30_000L
+        prefetchAllowed = shouldPrefetch
+        playbackPaused = isPaused
+        currentPositionMs = positionMs.coerceAtLeast(0L)
+        currentDurationMs = durationMs.coerceAtLeast(0L)
+
+        if (!shouldPrefetch) return
+        val gen: Long
+        val srcUrl: String
+        val headers: List<String>
+        synchronized(lock) {
+            if (currentSourceUrl.isBlank() || prefetchScheduledGen == sourceGeneration) return
+            gen = sourceGeneration
+            srcUrl = currentSourceUrl
+            headers = currentHeaders
+            prefetchScheduledGen = gen
+        }
+
+        // Nuvio Enhanced-style pause pre-generation: fill nearby & evenly spaced keyframes into cache
+        // while paused, yielding immediately if the user resumes playback or hovers to scrub.
+        prefetchExecutor.execute {
+            val pos = currentPositionMs
+            val dur = currentDurationMs
+            val targets = buildList {
+                val offsets = listOf(0L, 15_000L, -15_000L, 45_000L, -45_000L, 90_000L, -90_000L, 180_000L, -180_000L)
+                offsets.forEach { delta ->
+                    val t = (pos + delta).coerceIn(0L, dur)
+                    add(((t + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS)
+                }
+                val step = (dur / 10L).coerceAtLeast(30_000L)
+                var cursor = step
+                while (cursor < dur && size < 16) {
+                    add(((cursor + BUCKET_MS / 2L) / BUCKET_MS) * BUCKET_MS)
+                    cursor += step
+                }
+            }.distinct()
+
+            for (targetMs in targets) {
+                if (!prefetchAllowed || !playbackPaused || !generationEnabled) break
+                synchronized(lock) {
+                    if (gen != sourceGeneration) return@execute
+                }
+                val cacheKey = "$gen:$targetMs"
+                if (cache.containsKey(cacheKey)) continue
+                val reqBefore = latestRequestId.get()
+                val future = CompletableFuture<ByteArray?>()
+                worker.execute {
+                    if (latestRequestId.get() != reqBefore || !prefetchAllowed) {
+                        future.complete(null)
+                        return@execute
+                    }
+                    val jpeg = runCatching {
+                        extractFrameOnWorker(
+                            requestId = reqBefore,
+                            generation = gen,
+                            sourceUrl = srcUrl,
+                            headerLines = headers,
+                            targetMs = targetMs,
+                        )
+                    }.getOrNull()
+                    if (jpeg != null) {
+                        cache[cacheKey] = jpeg
+                    }
+                    future.complete(jpeg)
+                }
+                runCatching { future.get(7, TimeUnit.SECONDS) }
+                runCatching { Thread.sleep(150) }
+            }
+        }
+    }
+
     fun getPreviewBaseUrl(): String {
+        if (!generationEnabled) return ""
         synchronized(lock) {
             if (currentSourceUrl.isBlank()) return ""
             if (server == null) {
@@ -128,6 +218,9 @@ internal object LocalSeekThumbnailGenerator {
             currentSourceUrl = ""
             currentHeaders = emptyList()
             sourceGeneration++
+            prefetchScheduledGen = -1L
+            prefetchAllowed = false
+            playbackPaused = false
             gen = sourceGeneration
             cache.clear()
             latestRequestId.incrementAndGet()

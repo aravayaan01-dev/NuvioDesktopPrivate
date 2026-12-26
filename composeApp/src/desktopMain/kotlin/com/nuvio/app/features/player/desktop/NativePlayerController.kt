@@ -545,13 +545,14 @@ internal class NativePlayerController(
         controlsState = stateWithVolume
         val isFullscreen = isDesktopAppFullscreen(SwingUtilities.getWindowAncestor(host))
         val seekPreviewsEnabled = SeekPreviewRepository.isEnabled()
+        val generateLocally = SeekPreviewRepository.isGenerateLocallyEnabled()
         val effectiveDuration = if (stateWithVolume.durationMs > 0L) {
             stateWithVolume.durationMs
         } else {
             current.takeIf { it != 0L }?.let { NativePlayerBridge.durationMs(it) } ?: 0L
         }
         val activePending = pendingSource
-        if (seekPreviewsEnabled && activePending != null) {
+        if (seekPreviewsEnabled && generateLocally && activePending != null) {
             LocalSeekThumbnailGenerator.configureSource(
                 sourceUrl = activePending.sourceUrl,
                 headerLines = activePending.headerLines,
@@ -570,7 +571,15 @@ internal class NativePlayerController(
             onStateChanged = ::refreshControlsForImage,
         )
         val seekrStatus = SeekrPreviewManager.status
-        val localPreviewUrl = if (seekPreviewsEnabled && seekrStatus == SeekrLookupStatus.UNAVAILABLE) {
+        val isPausedNow = runCatching { NativePlayerBridge.isPaused(current) }.getOrDefault(false)
+        LocalSeekThumbnailGenerator.updateGenerationState(
+            generateLocally = seekPreviewsEnabled && generateLocally,
+            seekrUnavailable = seekrStatus == SeekrLookupStatus.UNAVAILABLE,
+            isPaused = isPausedNow,
+            positionMs = stateWithVolume.positionMs,
+            durationMs = effectiveDuration,
+        )
+        val localPreviewUrl = if (seekPreviewsEnabled && generateLocally && seekrStatus == SeekrLookupStatus.UNAVAILABLE) {
             LocalSeekThumbnailGenerator.getPreviewBaseUrl()
         } else {
             ""
@@ -1587,6 +1596,8 @@ private fun PlayerControlsState.toControlsJson(
         append(',')
         appendJsonField("localPreviewUrl", localPreviewUrl)
         append(',')
+        appendJsonField("heavyStreamMode", heavyStreamMode)
+        append(',')
         appendJsonArrayField("seekrCues", SeekrPreviewManager.currentCues) { cue ->
             append("{\"startMs\":").append(cue.startMs)
             append(",\"endMs\":").append(cue.endMs)
@@ -2186,6 +2197,12 @@ private fun StringBuilder.appendSourceItemJson(item: PlayerControlSourceItem) {
     appendJsonField("formattedSize", item.formattedSize)
     append(',')
     appendJsonField("badgePlacement", item.badgePlacement)
+    append(',')
+    appendJsonField("isHeavy", item.isHeavy)
+    append(',')
+    appendJsonField("sizeBytes", item.sizeBytes)
+    append(',')
+    appendJsonField("isCached", item.isCached)
     append(',')
     appendJsonArrayField("badges", item.badges) { badge ->
         append('{')
