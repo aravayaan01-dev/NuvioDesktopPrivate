@@ -15,6 +15,7 @@ import com.nuvio.app.features.library.sync.librarySnapshotPageSize
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.features.servers.ServerItemRef
+import com.nuvio.app.features.tracking.CustomTrackingKeys
 import com.nuvio.app.features.tracking.TrackingLibraryProvider
 import com.nuvio.app.features.tracking.TrackingLibraryTab
 import com.nuvio.app.features.tracking.TrackingListStatus
@@ -85,6 +86,13 @@ object LibraryRepository {
                 }
                 publish()
             }
+        }
+        syncScope.launch {
+            CustomTrackingKeys.ensureLoaded()
+            CustomTrackingKeys.includeNuvioLibraryWithTracker
+                .distinctUntilChanged()
+                .drop(1)
+                .collectLatest { publish() }
         }
         syncScope.launch {
             TrackingSettingsRepository.uiState
@@ -220,7 +228,8 @@ object LibraryRepository {
             )
             if (!isActiveOperation(operationToken)) return
             publish()
-            return
+            CustomTrackingKeys.ensureLoaded()
+            if (!CustomTrackingKeys.includeNuvioLibraryWithTracker.value) return
         }
 
         nuvioSyncMutex.withLock {
@@ -407,28 +416,45 @@ object LibraryRepository {
     fun isSaved(id: String, type: String? = null): Boolean {
         ensureLoaded()
 
-        activeLibraryProvider()?.let { provider -> return provider.contains(id, type) }
-
-        return if (type != null) {
+        val localContains = if (type != null) {
             localState.contains(id, type)
         } else {
             localState.containsId(id)
         }
+        activeLibraryProvider()?.let { provider ->
+            return provider.contains(id, type) ||
+                (CustomTrackingKeys.includeNuvioLibraryWithTracker.value && localContains)
+        }
+
+        return localContains
     }
 
     fun membershipLookup(): LibraryMembershipLookup {
         ensureLoaded()
 
-        activeLibraryProvider()?.let { provider -> return provider.membershipLookup() }
-
         val keys = localState.keys()
-        return LibraryMembershipLookup { itemId, itemType -> libraryItemKey(itemId, itemType) in keys }
+        val localLookup = LibraryMembershipLookup { itemId, itemType -> libraryItemKey(itemId, itemType) in keys }
+        activeLibraryProvider()?.let { provider ->
+            val providerLookup = provider.membershipLookup()
+            return if (CustomTrackingKeys.includeNuvioLibraryWithTracker.value) {
+                LibraryMembershipLookup { itemId, itemType ->
+                    providerLookup.contains(itemId, itemType) || localLookup.contains(itemId, itemType)
+                }
+            } else {
+                providerLookup
+            }
+        }
+
+        return localLookup
     }
 
     fun savedItem(id: String): LibraryItem? {
         ensureLoaded()
 
-        activeLibraryProvider()?.let { provider -> return provider.find(id) }
+        activeLibraryProvider()?.let { provider ->
+            return provider.find(id)
+                ?: if (CustomTrackingKeys.includeNuvioLibraryWithTracker.value) localState.findById(id) else null
+        }
 
         return localState.findById(id)
     }
@@ -702,14 +728,47 @@ object LibraryRepository {
             _localSnapshots.value = localSnapshot
         }
         val sourceMode = effectiveLibrarySourceMode()
+        CustomTrackingKeys.ensureLoaded()
+        val includeLocal = CustomTrackingKeys.includeNuvioLibraryWithTracker.value
         activeLibraryProvider(sourceMode)?.let { provider ->
             val providerSnapshot = provider.snapshot()
+            val (mergedItems, mergedSections) = if (includeLocal) {
+                val localItems = localSnapshot.items
+                    .sortedByDescending { it.savedAtEpochMs }
+                    .map { item ->
+                        item.copy(
+                            listKeys = item.listKeys + setOf(
+                                LOCAL_LIBRARY_ALL_KEY,
+                                localLibraryStatusKey(item.effectiveStatus),
+                            ),
+                        )
+                    }
+                val byKey = LinkedHashMap<String, LibraryItem>(providerSnapshot.items.size + localItems.size)
+                providerSnapshot.items.forEach { item ->
+                    byKey[libraryItemKey(item.id, item.type)] = item
+                }
+                localItems.forEach { localItem ->
+                    val key = libraryItemKey(localItem.id, localItem.type)
+                    val existing = byKey[key]
+                    byKey[key] = if (existing != null) {
+                        existing.copy(listKeys = existing.listKeys + localItem.listKeys)
+                    } else {
+                        localItem
+                    }
+                }
+                val localSections = localLibraryStatusSections(localItems).map { section ->
+                    section.copy(displayTitle = "Nuvio · ${section.displayTitle}")
+                }
+                byKey.values.toList() to (providerSnapshot.sections + localSections)
+            } else {
+                providerSnapshot.items to providerSnapshot.sections
+            }
             val newUiState = LibraryUiState(
                 sourceMode = sourceMode,
-                items = providerSnapshot.items,
-                sections = providerSnapshot.sections,
-                isLoaded = providerSnapshot.hasLoaded,
-                isLoading = providerSnapshot.isLoading,
+                items = mergedItems,
+                sections = mergedSections,
+                isLoaded = providerSnapshot.hasLoaded && (!includeLocal || localSnapshot.hasLoaded),
+                isLoading = providerSnapshot.isLoading || (includeLocal && localSnapshot.isLoading),
                 errorMessage = providerSnapshot.errorMessage,
             )
             localState.runIfTokenCurrent(localSnapshot.token) {

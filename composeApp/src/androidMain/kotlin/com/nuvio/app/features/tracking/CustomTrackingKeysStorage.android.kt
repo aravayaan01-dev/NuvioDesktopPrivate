@@ -7,4 +7,6 @@ internal actual object CustomTrackingKeysStorage {
     actual fun saveCustomTraktClientId(clientId: String) = Unit
     actual fun loadCustomSimklClientId(): String? = null
     actual fun saveCustomSimklClientId(clientId: String) = Unit
+    actual fun loadIncludeNuvioLibraryWithTracker(): Boolean? = null
+    actual fun saveIncludeNuvioLibraryWithTracker(enabled: Boolean) = Unit
 }

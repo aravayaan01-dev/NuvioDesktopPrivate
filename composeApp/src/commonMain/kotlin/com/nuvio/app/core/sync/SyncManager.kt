@@ -538,10 +538,12 @@ object SyncManager {
                 TrackingSettingsRepository.ensureLoaded()
 
                 val settings = TrackingSettingsRepository.uiState.value
+                com.nuvio.app.features.tracking.CustomTrackingKeys.ensureLoaded()
                 val shouldPullLibrary = effectiveLibrarySourceMode(
                     requestedSource = settings.librarySourceMode,
                     isProviderAuthenticated = TrackingProviderRegistry::isAuthenticated,
-                ) == LibrarySourceMode.LOCAL
+                ) == LibrarySourceMode.LOCAL ||
+                    com.nuvio.app.features.tracking.CustomTrackingKeys.includeNuvioLibraryWithTracker.value
                 val shouldPullWatchProgress = effectiveWatchProgressSource(
                     requestedSource = settings.watchProgressSource,
                     isProviderAuthenticated = TrackingProviderRegistry::isAuthenticated,

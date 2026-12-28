@@ -13,6 +13,8 @@ internal expect object CustomTrackingKeysStorage {
     fun saveCustomTraktClientId(clientId: String)
     fun loadCustomSimklClientId(): String?
     fun saveCustomSimklClientId(clientId: String)
+    fun loadIncludeNuvioLibraryWithTracker(): Boolean?
+    fun saveIncludeNuvioLibraryWithTracker(enabled: Boolean)
 }
 
 /**
@@ -31,6 +33,9 @@ internal object CustomTrackingKeys {
     private val _customSimklClientId = MutableStateFlow("")
     val customSimklClientId: StateFlow<String> = _customSimklClientId.asStateFlow()
 
+    private val _includeNuvioLibraryWithTracker = MutableStateFlow(false)
+    val includeNuvioLibraryWithTracker: StateFlow<Boolean> = _includeNuvioLibraryWithTracker.asStateFlow()
+
     private var loaded = false
 
     fun ensureLoaded() {
@@ -43,6 +48,8 @@ internal object CustomTrackingKeys {
                 CustomTrackingKeysStorage.loadCustomTraktClientId().orEmpty().trim()
             _customSimklClientId.value =
                 CustomTrackingKeysStorage.loadCustomSimklClientId().orEmpty().trim()
+            _includeNuvioLibraryWithTracker.value =
+                CustomTrackingKeysStorage.loadIncludeNuvioLibraryWithTracker() ?: false
         }
     }
 
@@ -74,5 +81,11 @@ internal object CustomTrackingKeys {
         val trimmed = clientId.trim()
         runCatching { CustomTrackingKeysStorage.saveCustomSimklClientId(trimmed) }
         _customSimklClientId.value = trimmed
+    }
+
+    fun setIncludeNuvioLibraryWithTracker(enabled: Boolean) {
+        ensureLoaded()
+        runCatching { CustomTrackingKeysStorage.saveIncludeNuvioLibraryWithTracker(enabled) }
+        _includeNuvioLibraryWithTracker.value = enabled
     }
 }

@@ -263,6 +263,10 @@ private fun TrackingDataSources(
         WatchProgressSourceCoordinator.uiState
     }.collectAsStateWithLifecycle()
     val mdblistConnected by remember { MdbListTracker.ensureLoaded(); MdbListTracker.isAuthenticated }.collectAsStateWithLifecycle()
+    val includeNuvioLibraryWithTracker by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.includeNuvioLibraryWithTracker
+    }.collectAsStateWithLifecycle()
     val connectedProviders = buildSet {
         if (traktConnected) add(TrackingProviderId.TRAKT)
         if (simklConnected) add(TrackingProviderId.SIMKL)
@@ -301,6 +305,15 @@ private fun TrackingDataSources(
             supportingMessage = libraryFallback,
             isTablet = isTablet,
             onClick = { activePickerName = TrackingDataPicker.LIBRARY.name },
+        )
+        SettingsGroupDivider(isTablet = isTablet)
+        SettingsSwitchRow(
+            title = "Also show Nuvio Library",
+            description = "Show your Nuvio Library items and lists alongside Trakt, SIMKL, or MDBList.",
+            checked = includeNuvioLibraryWithTracker,
+            enabled = true,
+            isTablet = isTablet,
+            onCheckedChange = CustomTrackingKeys::setIncludeNuvioLibraryWithTracker,
         )
         SettingsGroupDivider(isTablet = isTablet)
         TrackingPreferenceActionRow(
