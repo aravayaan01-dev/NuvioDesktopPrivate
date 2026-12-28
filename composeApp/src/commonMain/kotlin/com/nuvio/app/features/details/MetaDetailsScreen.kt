@@ -316,6 +316,13 @@ fun MetaDetailsScreen(
         com.nuvio.app.features.tracking.CustomTrackingKeys.ensureLoaded()
         com.nuvio.app.features.tracking.CustomTrackingKeys.publicTraktCommentsEnabled
     }.collectAsStateWithLifecycle()
+    val tmdbReviewsEnabled by remember {
+        com.nuvio.app.features.tracking.CustomTrackingKeys.ensureLoaded()
+        com.nuvio.app.features.tracking.CustomTrackingKeys.tmdbReviewsEnabled
+    }.collectAsStateWithLifecycle()
+    val hasTmdbApiKey = remember {
+        com.nuvio.app.features.tmdb.TmdbSettingsRepository.effectiveApiKey().isNotBlank()
+    }
     val customTraktClientId by remember {
         com.nuvio.app.features.tracking.CustomTrackingKeys.ensureLoaded()
         com.nuvio.app.features.tracking.CustomTrackingKeys.customTraktClientId
@@ -397,11 +404,12 @@ fun MetaDetailsScreen(
         }
     }
 
-    val canReadComments = if (traktAuthUiState.mode == TraktConnectionMode.CONNECTED) {
+    val canReadTraktComments = if (traktAuthUiState.mode == TraktConnectionMode.CONNECTED) {
         commentsEnabled
     } else {
         publicTraktCommentsEnabled && hasTraktClientId
     }
+    val canReadComments = canReadTraktComments || (tmdbReviewsEnabled && hasTmdbApiKey)
     val shouldShowComments = canReadComments &&
         displayedMeta != null &&
         (displayedMeta.type.equals("movie", ignoreCase = true) || displayedMeta.type.isEpisodicType(includeAnime = false))

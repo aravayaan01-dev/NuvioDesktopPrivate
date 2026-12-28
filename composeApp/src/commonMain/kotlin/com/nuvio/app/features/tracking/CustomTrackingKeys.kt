@@ -15,6 +15,8 @@ internal expect object CustomTrackingKeysStorage {
     fun saveCustomSimklClientId(clientId: String)
     fun loadIncludeNuvioLibraryWithTracker(): Boolean?
     fun saveIncludeNuvioLibraryWithTracker(enabled: Boolean)
+    fun loadTmdbReviewsEnabled(): Boolean?
+    fun saveTmdbReviewsEnabled(enabled: Boolean)
 }
 
 /**
@@ -36,6 +38,9 @@ internal object CustomTrackingKeys {
     private val _includeNuvioLibraryWithTracker = MutableStateFlow(false)
     val includeNuvioLibraryWithTracker: StateFlow<Boolean> = _includeNuvioLibraryWithTracker.asStateFlow()
 
+    private val _tmdbReviewsEnabled = MutableStateFlow(true)
+    val tmdbReviewsEnabled: StateFlow<Boolean> = _tmdbReviewsEnabled.asStateFlow()
+
     private var loaded = false
 
     fun ensureLoaded() {
@@ -50,6 +55,8 @@ internal object CustomTrackingKeys {
                 CustomTrackingKeysStorage.loadCustomSimklClientId().orEmpty().trim()
             _includeNuvioLibraryWithTracker.value =
                 CustomTrackingKeysStorage.loadIncludeNuvioLibraryWithTracker() ?: false
+            _tmdbReviewsEnabled.value =
+                CustomTrackingKeysStorage.loadTmdbReviewsEnabled() ?: true
         }
     }
 
@@ -87,5 +94,11 @@ internal object CustomTrackingKeys {
         ensureLoaded()
         runCatching { CustomTrackingKeysStorage.saveIncludeNuvioLibraryWithTracker(enabled) }
         _includeNuvioLibraryWithTracker.value = enabled
+    }
+
+    fun setTmdbReviewsEnabled(enabled: Boolean) {
+        ensureLoaded()
+        runCatching { CustomTrackingKeysStorage.saveTmdbReviewsEnabled(enabled) }
+        _tmdbReviewsEnabled.value = enabled
     }
 }

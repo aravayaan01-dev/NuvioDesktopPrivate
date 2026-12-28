@@ -3,6 +3,11 @@ package com.nuvio.app.features.trakt
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+enum class CommentSource {
+    TRAKT,
+    TMDB,
+}
+
 data class TraktCommentReview(
     val id: Long,
     val authorDisplayName: String,
@@ -15,6 +20,7 @@ data class TraktCommentReview(
     val rating: Int? = null,
     val createdAt: String? = null,
     val updatedAt: String? = null,
+    val source: CommentSource = CommentSource.TRAKT,
 ) {
     val hasSpoilerContent: Boolean get() = spoiler || containsInlineSpoilers
 }

@@ -445,6 +445,10 @@ private fun TrackingCustomKeysSection(
         CustomTrackingKeys.ensureLoaded()
         CustomTrackingKeys.publicTraktCommentsEnabled
     }.collectAsStateWithLifecycle()
+    val tmdbReviewsEnabled by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.tmdbReviewsEnabled
+    }.collectAsStateWithLifecycle()
     val customTraktClientId by remember {
         CustomTrackingKeys.ensureLoaded()
         CustomTrackingKeys.customTraktClientId
@@ -459,6 +463,15 @@ private fun TrackingCustomKeysSection(
             enabled = true,
             isTablet = isTablet,
             onCheckedChange = CustomTrackingKeys::setPublicTraktCommentsEnabled,
+        )
+        SettingsGroupDivider(isTablet = isTablet)
+        SettingsSwitchRow(
+            title = "TMDB reviews",
+            description = "Show TMDB reviews alongside Trakt comments (header stays just Comments).",
+            checked = tmdbReviewsEnabled,
+            enabled = true,
+            isTablet = isTablet,
+            onCheckedChange = CustomTrackingKeys::setTmdbReviewsEnabled,
         )
         SettingsGroupDivider(isTablet = isTablet)
         TrackingPreferenceActionRow(

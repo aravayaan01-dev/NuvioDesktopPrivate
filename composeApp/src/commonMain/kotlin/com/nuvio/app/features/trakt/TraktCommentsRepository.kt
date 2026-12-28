@@ -5,6 +5,8 @@ import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.tracking.CustomTrackingKeys
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +38,59 @@ object TraktCommentsRepository {
     private val cache = mutableMapOf<String, TimedCache>()
 
     suspend fun getCommentsPage(
+        meta: MetaDetails,
+        page: Int = 1,
+        forceRefresh: Boolean = false,
+    ): TraktCommentsPage = coroutineScope {
+        CustomTrackingKeys.ensureLoaded()
+        val tmdbDeferred = if (page == 1 && CustomTrackingKeys.tmdbReviewsEnabled.value) {
+            async { runCatching { TmdbReviewsRepository.getReviews(meta) }.getOrDefault(emptyList()) }
+        } else {
+            null
+        }
+        val traktResult = runCatching { getTraktCommentsPageInternal(meta, page, forceRefresh) }
+        val tmdbReviews = tmdbDeferred?.await().orEmpty()
+        val traktPage = traktResult.getOrNull()
+        if (traktPage == null) {
+            if (tmdbReviews.isNotEmpty()) {
+                return@coroutineScope TraktCommentsPage(
+                    items = tmdbReviews,
+                    currentPage = 1,
+                    pageCount = 1,
+                    itemCount = tmdbReviews.size,
+                )
+            }
+            throw traktResult.exceptionOrNull() ?: IllegalStateException("Failed to load comments")
+        }
+        if (tmdbReviews.isEmpty()) return@coroutineScope traktPage
+        val merged = interleaveComments(traktPage.items, tmdbReviews)
+        TraktCommentsPage(
+            items = merged,
+            currentPage = traktPage.currentPage,
+            pageCount = traktPage.pageCount,
+            itemCount = traktPage.itemCount + tmdbReviews.size,
+        )
+    }
+
+    private fun interleaveComments(
+        traktItems: List<TraktCommentReview>,
+        tmdbItems: List<TraktCommentReview>,
+    ): List<TraktCommentReview> {
+        if (traktItems.isEmpty()) return tmdbItems
+        if (tmdbItems.isEmpty()) return traktItems
+        val out = ArrayList<TraktCommentReview>(traktItems.size + tmdbItems.size)
+        var ti = 0
+        var mi = 0
+        while (ti < traktItems.size || mi < tmdbItems.size) {
+            repeat(2) {
+                if (ti < traktItems.size) out.add(traktItems[ti++])
+            }
+            if (mi < tmdbItems.size) out.add(tmdbItems[mi++])
+        }
+        return out
+    }
+
+    private suspend fun getTraktCommentsPageInternal(
         meta: MetaDetails,
         page: Int = 1,
         forceRefresh: Boolean = false,
