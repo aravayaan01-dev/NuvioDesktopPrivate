@@ -104,24 +104,35 @@ jobs:
 
       - name: Configure local.properties
         shell: pwsh
+        env:
+          TRAKT_CLIENT_ID_SECRET: ${{ secrets.TRAKT_CLIENT_ID }}
+          SIMKL_CLIENT_ID_SECRET: ${{ secrets.SIMKL_CLIENT_ID }}
         run: |
           $ErrorActionPreference = 'Stop'
+          $lines = @()
           if (-not [string]::IsNullOrWhiteSpace($env:LOCAL_PROPERTIES_BASE64)) {
             $decoded = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:LOCAL_PROPERTIES_BASE64.Trim()))
-            $filtered = ($decoded -split "`r?`n") | Where-Object {
+            $lines = ($decoded -split "`r?`n") | Where-Object {
               $_ -notmatch '^\s*(sdk\.dir|NUVIO_RELEASE_|NUVIO_MACOS_)'
             }
-            Set-Content -Path "local.properties" -Value ($filtered -join "`n") -Encoding UTF8
             foreach ($req in @("NUVIO_SUPABASE_URL", "NUVIO_SUPABASE_ANON_KEY")) {
-              if (-not (Select-String -Path "local.properties" -Pattern "^$req=.+" -Quiet)) {
+              if (-not ($lines | Where-Object { $_ -match "^$req=.+" })) {
                 Write-Host "::warning::Missing $req in NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64; sign-in will not work."
               }
             }
             Write-Host "Wrote local.properties from secret."
           } else {
             Write-Host "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 is NOT set — sign-in will NOT work in this build!"
-            Set-Content -Path "local.properties" -Value "" -Encoding UTF8
           }
+          if (-not [string]::IsNullOrWhiteSpace($env:TRAKT_CLIENT_ID_SECRET)) {
+            $lines = $lines | Where-Object { $_ -notmatch '^\s*TRAKT_CLIENT_ID=' }
+            $lines += "TRAKT_CLIENT_ID=$($env:TRAKT_CLIENT_ID_SECRET.Trim())"
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:SIMKL_CLIENT_ID_SECRET)) {
+            $lines = $lines | Where-Object { $_ -notmatch '^\s*SIMKL_CLIENT_ID=' }
+            $lines += "SIMKL_CLIENT_ID=$($env:SIMKL_CLIENT_ID_SECRET.Trim())"
+          }
+          Set-Content -Path "local.properties" -Value ($lines -join "`n") -Encoding UTF8
 
       - name: Install WebView2 SDK
         shell: pwsh
@@ -208,6 +219,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Configure local.properties
+        env:
+          TRAKT_CLIENT_ID_SECRET: ${{ secrets.TRAKT_CLIENT_ID }}
+          SIMKL_CLIENT_ID_SECRET: ${{ secrets.SIMKL_CLIENT_ID }}
         run: |
           set -euo pipefail
           if [[ -n "${LOCAL_PROPERTIES_BASE64}" ]]; then
@@ -222,6 +236,14 @@ jobs:
           else
             echo "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 is NOT set — sign-in will NOT work in this build!"
             : > local.properties
+          fi
+          if [[ -n "${TRAKT_CLIENT_ID_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*TRAKT_CLIENT_ID=/d' local.properties
+            printf '\nTRAKT_CLIENT_ID=%s\n' "${TRAKT_CLIENT_ID_SECRET}" >> local.properties
+          fi
+          if [[ -n "${SIMKL_CLIENT_ID_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*SIMKL_CLIENT_ID=/d' local.properties
+            printf '\nSIMKL_CLIENT_ID=%s\n' "${SIMKL_CLIENT_ID_SECRET}" >> local.properties
           fi
 
       - name: Build unsigned macOS arm64 DMG
@@ -294,6 +316,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Configure local.properties
+        env:
+          TRAKT_CLIENT_ID_SECRET: ${{ secrets.TRAKT_CLIENT_ID }}
+          SIMKL_CLIENT_ID_SECRET: ${{ secrets.SIMKL_CLIENT_ID }}
         run: |
           set -euo pipefail
           if [[ -n "${LOCAL_PROPERTIES_BASE64}" ]]; then
@@ -308,6 +333,14 @@ jobs:
           else
             echo "::warning::NUVIO_DESKTOP_LOCAL_PROPERTIES_BASE64 is NOT set — sign-in will NOT work in this build!"
             : > local.properties
+          fi
+          if [[ -n "${TRAKT_CLIENT_ID_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*TRAKT_CLIENT_ID=/d' local.properties
+            printf '\nTRAKT_CLIENT_ID=%s\n' "${TRAKT_CLIENT_ID_SECRET}" >> local.properties
+          fi
+          if [[ -n "${SIMKL_CLIENT_ID_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*SIMKL_CLIENT_ID=/d' local.properties
+            printf '\nSIMKL_CLIENT_ID=%s\n' "${SIMKL_CLIENT_ID_SECRET}" >> local.properties
           fi
 
       - name: Build unsigned macOS x86_64 DMG
@@ -369,7 +402,7 @@ jobs:
             echo "No installer files found to publish." >&2
             exit 1
           fi
-          notes="Private Nuvio Desktop ${VERSION} build with Seek Previews (Seekr.tv + local libmpv fallback) and player clearlogo."
+          notes="Private Nuvio Desktop ${VERSION} build with Seek Previews (Seekr.tv + local libmpv fallback), player clearlogo, public Trakt comments (no login), Trakt PKCE support, and editable Trakt/SIMKL Client IDs."
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${files[@]}" --clobber --repo "${GITHUB_REPOSITORY}"
             gh release edit "${TAG}" --notes "${notes}" --repo "${GITHUB_REPOSITORY}"

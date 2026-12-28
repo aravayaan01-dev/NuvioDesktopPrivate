@@ -1075,6 +1075,9 @@ internal fun settingsSearchEntries(
         PlaybackSearchRow("trakt-watch-progress", stringResource(Res.string.trakt_watch_progress_title), stringResource(Res.string.trakt_watch_progress_subtitle)),
         PlaybackSearchRow("trakt-continue-watching-window", stringResource(Res.string.trakt_continue_watching_window), stringResource(Res.string.trakt_continue_watching_subtitle)),
         PlaybackSearchRow("trakt-comments", stringResource(Res.string.settings_trakt_comments), stringResource(Res.string.settings_trakt_comments_description)),
+        PlaybackSearchRow("public-trakt-comments", "Public Trakt comments (no login)", "Show read-only Trakt comments on Details pages without connecting a Trakt account."),
+        PlaybackSearchRow("custom-trakt-client-id", "Trakt Client ID (1-slot multi-device)", "Paste your own Trakt Client ID so your Desktop, TV, and other devices share 1 connected app slot on Trakt."),
+        PlaybackSearchRow("custom-simkl-client-id", "SIMKL Client ID", "Paste your own SIMKL Client ID to enable SIMKL sign-in and tracking without rebuilding."),
         PlaybackSearchRow("trakt-more-like-this-source", stringResource(Res.string.trakt_more_like_this_source_title), stringResource(Res.string.trakt_more_like_this_source_subtitle)),
     ).forEach { row ->
         addRow(

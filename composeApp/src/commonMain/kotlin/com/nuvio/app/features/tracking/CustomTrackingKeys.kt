@@ -1,0 +1,78 @@
+package com.nuvio.app.features.tracking
+
+import com.nuvio.app.features.simkl.SimklConfig
+import com.nuvio.app.features.trakt.TraktConfig
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal expect object CustomTrackingKeysStorage {
+    fun loadPublicTraktCommentsEnabled(): Boolean?
+    fun savePublicTraktCommentsEnabled(enabled: Boolean)
+    fun loadCustomTraktClientId(): String?
+    fun saveCustomTraktClientId(clientId: String)
+    fun loadCustomSimklClientId(): String?
+    fun saveCustomSimklClientId(clientId: String)
+}
+
+/**
+ * User-editable tracking app Client IDs and the read-only public Trakt comments toggle.
+ *
+ * When a user pastes their own Trakt Client ID here, every device configured with that
+ * same Client ID counts as a single connected app slot on Trakt.
+ */
+internal object CustomTrackingKeys {
+    private val _publicTraktCommentsEnabled = MutableStateFlow(true)
+    val publicTraktCommentsEnabled: StateFlow<Boolean> = _publicTraktCommentsEnabled.asStateFlow()
+
+    private val _customTraktClientId = MutableStateFlow("")
+    val customTraktClientId: StateFlow<String> = _customTraktClientId.asStateFlow()
+
+    private val _customSimklClientId = MutableStateFlow("")
+    val customSimklClientId: StateFlow<String> = _customSimklClientId.asStateFlow()
+
+    private var loaded = false
+
+    fun ensureLoaded() {
+        if (loaded) return
+        loaded = true
+        runCatching {
+            _publicTraktCommentsEnabled.value =
+                CustomTrackingKeysStorage.loadPublicTraktCommentsEnabled() ?: true
+            _customTraktClientId.value =
+                CustomTrackingKeysStorage.loadCustomTraktClientId().orEmpty().trim()
+            _customSimklClientId.value =
+                CustomTrackingKeysStorage.loadCustomSimklClientId().orEmpty().trim()
+        }
+    }
+
+    fun effectiveTraktClientId(): String {
+        ensureLoaded()
+        return _customTraktClientId.value.ifBlank { TraktConfig.CLIENT_ID.trim() }
+    }
+
+    fun effectiveSimklClientId(): String {
+        ensureLoaded()
+        return _customSimklClientId.value.ifBlank { SimklConfig.CLIENT_ID.trim() }
+    }
+
+    fun setPublicTraktCommentsEnabled(enabled: Boolean) {
+        ensureLoaded()
+        runCatching { CustomTrackingKeysStorage.savePublicTraktCommentsEnabled(enabled) }
+        _publicTraktCommentsEnabled.value = enabled
+    }
+
+    fun setCustomTraktClientId(clientId: String) {
+        ensureLoaded()
+        val trimmed = clientId.trim()
+        runCatching { CustomTrackingKeysStorage.saveCustomTraktClientId(trimmed) }
+        _customTraktClientId.value = trimmed
+    }
+
+    fun setCustomSimklClientId(clientId: String) {
+        ensureLoaded()
+        val trimmed = clientId.trim()
+        runCatching { CustomTrackingKeysStorage.saveCustomSimklClientId(trimmed) }
+        _customSimklClientId.value = trimmed
+    }
+}

@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +40,8 @@ import com.nuvio.app.features.simkl.SimklConnectionMode
 import com.nuvio.app.features.simkl.SimklRewatchMode
 import com.nuvio.app.features.simkl.SimklWatchedThresholdRange
 import com.nuvio.app.features.simkl.isSimklRewatchModeSelectable
+import com.nuvio.app.features.simkl.SimklConfig
+import com.nuvio.app.features.tracking.CustomTrackingKeys
 import com.nuvio.app.features.tracking.TrackingProviderId
 import com.nuvio.app.features.tracking.TrackingRatings
 import com.nuvio.app.features.tracking.TrackingSettingsRepository
@@ -47,7 +51,9 @@ import com.nuvio.app.features.tracking.effectiveLibrarySourceMode
 import com.nuvio.app.features.tracking.effectiveWatchProgressSource
 import com.nuvio.app.features.trakt.MoreLikeThisSourcePreference
 import com.nuvio.app.features.trakt.TRAKT_CONTINUE_WATCHING_DAYS_CAP_ALL
+import com.nuvio.app.features.trakt.TraktAuthRepository
 import com.nuvio.app.features.trakt.TraktAuthUiState
+import com.nuvio.app.features.trakt.TraktConfig
 import com.nuvio.app.features.trakt.TraktConnectionMode
 import com.nuvio.app.features.trakt.TraktContinueWatchingDaysOptions
 import com.nuvio.app.features.trakt.normalizeTraktContinueWatchingDaysCap
@@ -176,6 +182,15 @@ internal fun LazyListScope.trackingSettingsContent(
                 traktConnected = traktUiState.mode == TraktConnectionMode.CONNECTED,
                 simklConnected = simklUiState.mode == SimklConnectionMode.CONNECTED,
             )
+        }
+    }
+
+    item {
+        SettingsSection(
+            title = "Public Comments & App Keys",
+            isTablet = isTablet,
+        ) {
+            TrackingCustomKeysSection(isTablet = isTablet)
         }
     }
 
@@ -403,6 +418,132 @@ private fun TrackingDataSources(
         )
         null -> Unit
     }
+}
+
+@Composable
+private fun TrackingCustomKeysSection(
+    isTablet: Boolean,
+) {
+    val publicCommentsEnabled by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.publicTraktCommentsEnabled
+    }.collectAsStateWithLifecycle()
+    val customTraktClientId by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.customTraktClientId
+    }.collectAsStateWithLifecycle()
+    val customSimklClientId by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.customSimklClientId
+    }.collectAsStateWithLifecycle()
+    var activeDialog by rememberSaveable { mutableStateOf<String?>(null) }
+
+    SettingsGroup(isTablet = isTablet) {
+        SettingsSwitchRow(
+            title = "Public Trakt comments (no login)",
+            description = "Show read-only Trakt comments on Details pages even when using SIMKL, MDBList, or no Trakt account.",
+            checked = publicCommentsEnabled,
+            enabled = true,
+            isTablet = isTablet,
+            onCheckedChange = CustomTrackingKeys::setPublicTraktCommentsEnabled,
+        )
+        SettingsGroupDivider(isTablet = isTablet)
+        TrackingPreferenceActionRow(
+            title = "Trakt Client ID (1-slot multi-device)",
+            description = "Paste your own Trakt Client ID so your Desktop, TV, and other devices share 1 connected app slot on Trakt. Leave blank for default.",
+            value = desktopClientIdStatusLabel(customTraktClientId, TraktConfig.CLIENT_ID),
+            isTablet = isTablet,
+            onClick = { activeDialog = "trakt" },
+        )
+        SettingsGroupDivider(isTablet = isTablet)
+        TrackingPreferenceActionRow(
+            title = "SIMKL Client ID",
+            description = "Paste your own SIMKL Client ID to enable SIMKL sign-in and tracking without rebuilding. Leave blank for default.",
+            value = desktopClientIdStatusLabel(customSimklClientId, SimklConfig.CLIENT_ID),
+            isTablet = isTablet,
+            onClick = { activeDialog = "simkl" },
+        )
+    }
+
+    activeDialog?.let { target ->
+        val isTrakt = target == "trakt"
+        val initialValue = if (isTrakt) customTraktClientId else customSimklClientId
+        var draft by remember(target, initialValue) { mutableStateOf(initialValue) }
+        AlertDialog(
+            onDismissRequest = { activeDialog = null },
+            title = {
+                Text(if (isTrakt) "Trakt Client ID (1-slot multi-device)" else "SIMKL Client ID")
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (isTrakt) {
+                            "Paste your own Trakt Client ID so every device using it counts as 1 connected app slot on Trakt. Sign out and back in after changing."
+                        } else {
+                            "Paste your own SIMKL Client ID to enable SIMKL sign-in and tracking without rebuilding."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        singleLine = true,
+                        label = { Text(if (isTrakt) "Trakt Client ID" else "SIMKL Client ID") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (isTrakt) {
+                            CustomTrackingKeys.setCustomTraktClientId(draft)
+                            TraktAuthRepository.refreshCredentialsConfigured()
+                        } else {
+                            CustomTrackingKeys.setCustomSimklClientId(draft)
+                            SimklAuthRepository.refreshCredentialsConfigured()
+                        }
+                        activeDialog = null
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (initialValue.isNotBlank()) {
+                        TextButton(
+                            onClick = {
+                                if (isTrakt) {
+                                    CustomTrackingKeys.setCustomTraktClientId("")
+                                    TraktAuthRepository.refreshCredentialsConfigured()
+                                } else {
+                                    CustomTrackingKeys.setCustomSimklClientId("")
+                                    SimklAuthRepository.refreshCredentialsConfigured()
+                                }
+                                activeDialog = null
+                            },
+                        ) {
+                            Text("Use default")
+                        }
+                    }
+                    TextButton(onClick = { activeDialog = null }) {
+                        Text("Cancel")
+                    }
+                }
+            },
+        )
+    }
+}
+
+private fun desktopClientIdStatusLabel(customValue: String, builtInValue: String): String = when {
+    customValue.isNotBlank() -> "Custom (…${customValue.takeLast(6)})"
+    builtInValue.isNotBlank() -> "Built-in"
+    else -> "Not set"
 }
 
 private enum class TrackingViewingPicker {

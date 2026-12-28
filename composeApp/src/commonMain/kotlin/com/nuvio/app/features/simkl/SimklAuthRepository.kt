@@ -2,6 +2,7 @@ package com.nuvio.app.features.simkl
 
 import co.touchlab.kermit.Logger
 import com.nuvio.app.isDesktop
+import com.nuvio.app.features.tracking.CustomTrackingKeys
 import com.nuvio.app.features.tracking.TrackingAuthProvider
 import com.nuvio.app.features.tracking.TrackingCapability
 import com.nuvio.app.features.tracking.TrackingProviderDescriptor
@@ -96,7 +97,12 @@ object SimklAuthRepository : TrackingAuthProvider {
         return uiState.value
     }
 
-    fun hasRequiredCredentials(): Boolean = SimklConfig.CLIENT_ID.isNotBlank()
+    fun hasRequiredCredentials(): Boolean =
+        CustomTrackingKeys.effectiveSimklClientId().isNotBlank()
+
+    fun refreshCredentialsConfigured() {
+        publish()
+    }
 
     fun onConnectRequested(): String? {
         ensureLoaded()
@@ -491,7 +497,7 @@ object SimklAuthRepository : TrackingAuthProvider {
 
             val request = SimklTokenRequest(
                 code = callback.code,
-                clientId = SimklConfig.CLIENT_ID,
+                clientId = CustomTrackingKeys.effectiveSimklClientId(),
                 codeVerifier = verifier,
                 redirectUri = SimklConfig.REDIRECT_URI,
             )
@@ -673,7 +679,7 @@ object SimklAuthRepository : TrackingAuthProvider {
 
     private fun authorizationUrl(material: SimklPkceMaterial): String =
         buildSimklAuthorizationUrl(
-            clientId = SimklConfig.CLIENT_ID,
+            clientId = CustomTrackingKeys.effectiveSimklClientId(),
             redirectUri = SimklConfig.REDIRECT_URI,
             appName = SimklConfig.APP_NAME,
             appVersion = simklAppVersion,

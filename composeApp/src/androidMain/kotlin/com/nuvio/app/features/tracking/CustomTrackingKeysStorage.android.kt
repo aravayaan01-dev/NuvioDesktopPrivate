@@ -1,0 +1,10 @@
+package com.nuvio.app.features.tracking
+
+internal actual object CustomTrackingKeysStorage {
+    actual fun loadPublicTraktCommentsEnabled(): Boolean? = null
+    actual fun savePublicTraktCommentsEnabled(enabled: Boolean) = Unit
+    actual fun loadCustomTraktClientId(): String? = null
+    actual fun saveCustomTraktClientId(clientId: String) = Unit
+    actual fun loadCustomSimklClientId(): String? = null
+    actual fun saveCustomSimklClientId(clientId: String) = Unit
+}

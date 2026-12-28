@@ -312,6 +312,17 @@ fun MetaDetailsScreen(
         TraktCommentsSettings.ensureLoaded()
         TraktCommentsSettings.enabled
     }.collectAsStateWithLifecycle()
+    val publicTraktCommentsEnabled by remember {
+        com.nuvio.app.features.tracking.CustomTrackingKeys.ensureLoaded()
+        com.nuvio.app.features.tracking.CustomTrackingKeys.publicTraktCommentsEnabled
+    }.collectAsStateWithLifecycle()
+    val customTraktClientId by remember {
+        com.nuvio.app.features.tracking.CustomTrackingKeys.ensureLoaded()
+        com.nuvio.app.features.tracking.CustomTrackingKeys.customTraktClientId
+    }.collectAsStateWithLifecycle()
+    val hasTraktClientId = remember(customTraktClientId) {
+        com.nuvio.app.features.tracking.CustomTrackingKeys.effectiveTraktClientId().isNotBlank()
+    }
     var comments by remember(type, id) { mutableStateOf<List<TraktCommentReview>>(emptyList()) }
     var commentsCurrentPage by remember(type, id) { mutableIntStateOf(0) }
     var commentsPageCount by remember(type, id) { mutableIntStateOf(0) }
@@ -386,8 +397,12 @@ fun MetaDetailsScreen(
         }
     }
 
-    val shouldShowComments = commentsEnabled &&
-        traktAuthUiState.mode == TraktConnectionMode.CONNECTED &&
+    val canReadComments = if (traktAuthUiState.mode == TraktConnectionMode.CONNECTED) {
+        commentsEnabled
+    } else {
+        publicTraktCommentsEnabled && hasTraktClientId
+    }
+    val shouldShowComments = canReadComments &&
         displayedMeta != null &&
         (displayedMeta.type.equals("movie", ignoreCase = true) || displayedMeta.type.isEpisodicType(includeAnime = false))
 

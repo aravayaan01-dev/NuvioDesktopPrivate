@@ -1,6 +1,7 @@
 package com.nuvio.app.features.simkl
 
 import com.nuvio.app.core.build.AppVersionConfig
+import com.nuvio.app.features.tracking.CustomTrackingKeys
 import io.ktor.http.encodeURLParameter
 
 internal const val SIMKL_API_BASE_URL = "https://api.simkl.com"
@@ -18,7 +19,7 @@ internal fun buildSimklApiUrl(
     }
     val parameters = linkedMapOf<String, String>().apply {
         putAll(query)
-        put("client_id", SimklConfig.CLIENT_ID)
+        put("client_id", CustomTrackingKeys.effectiveSimklClientId())
         put("app-name", SimklConfig.APP_NAME)
         put("app-version", simklAppVersion)
     }

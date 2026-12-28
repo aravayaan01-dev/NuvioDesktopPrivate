@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.httpGetTextWithHeaders
 import com.nuvio.app.features.addons.httpRequestRaw
 import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.features.tracking.CustomTrackingKeys
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -65,7 +66,7 @@ object TraktCommentsRepository {
             }
         }
 
-        val headers = TraktAuthRepository.authorizedHeaders()
+        val headers = commentsHeaders()
             ?: return TraktCommentsPage(emptyList(), page, 0, 0)
 
         val endpoint = when (target.type) {
@@ -168,11 +169,18 @@ object TraktCommentsRepository {
         return null
     }
 
+    private suspend fun commentsHeaders(): Map<String, String>? {
+        TraktAuthRepository.authorizedHeaders()?.let { return it }
+        CustomTrackingKeys.ensureLoaded()
+        if (!CustomTrackingKeys.publicTraktCommentsEnabled.value) return null
+        return TraktAuthRepository.publicReadHeaders()
+    }
+
     private suspend fun resolveViaTraktSearch(
         type: TraktCommentsType,
         tmdbId: Int,
     ): ResolvedCommentsTarget? {
-        val headers = TraktAuthRepository.authorizedHeaders() ?: return null
+        val headers = commentsHeaders() ?: return null
         val url = "https://api.trakt.tv/search/tmdb/$tmdbId?type=${type.apiValue}"
         return try {
             val responseText = httpGetTextWithHeaders(url, headers)
