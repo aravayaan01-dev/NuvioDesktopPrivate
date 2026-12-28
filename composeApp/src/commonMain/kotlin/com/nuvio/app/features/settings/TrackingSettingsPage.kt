@@ -301,19 +301,16 @@ private fun TrackingDataSources(
         TrackingPreferenceActionRow(
             title = stringResource(Res.string.trakt_library_source_title),
             description = stringResource(Res.string.trakt_library_source_subtitle),
-            value = librarySourceModeLabel(effectiveLibrarySource),
+            value = desktopLibrarySourceChoiceLabel(
+                DesktopLibrarySourceChoice(
+                    mode = effectiveLibrarySource,
+                    includeNuvioLibrary = includeNuvioLibraryWithTracker &&
+                        effectiveLibrarySource != LibrarySourceMode.LOCAL,
+                ),
+            ),
             supportingMessage = libraryFallback,
             isTablet = isTablet,
             onClick = { activePickerName = TrackingDataPicker.LIBRARY.name },
-        )
-        SettingsGroupDivider(isTablet = isTablet)
-        SettingsSwitchRow(
-            title = "Also show Nuvio Library",
-            description = "Show your Nuvio Library items and lists alongside Trakt, SIMKL, or MDBList.",
-            checked = includeNuvioLibraryWithTracker,
-            enabled = true,
-            isTablet = isTablet,
-            onCheckedChange = CustomTrackingKeys::setIncludeNuvioLibraryWithTracker,
         )
         SettingsGroupDivider(isTablet = isTablet)
         TrackingPreferenceActionRow(
@@ -387,9 +384,16 @@ private fun TrackingDataSources(
             isTablet = isTablet,
             title = stringResource(Res.string.trakt_library_source_dialog_title),
             subtitle = stringResource(Res.string.trakt_library_source_dialog_subtitle),
-            selectedValue = effectiveLibrarySource,
-            options = librarySourceOptions(traktConnected, simklConnected, mdblistConnected),
-            onSelected = TrackingSettingsRepository::setLibrarySourceMode,
+            selectedValue = if (effectiveLibrarySource == LibrarySourceMode.LOCAL) {
+                DesktopLibrarySourceChoice(LibrarySourceMode.LOCAL, includeNuvioLibrary = false)
+            } else {
+                DesktopLibrarySourceChoice(effectiveLibrarySource, includeNuvioLibraryWithTracker)
+            },
+            options = librarySourceChoiceOptions(traktConnected, simklConnected, mdblistConnected),
+            onSelected = { choice ->
+                TrackingSettingsRepository.setLibrarySourceMode(choice.mode)
+                CustomTrackingKeys.setIncludeNuvioLibraryWithTracker(choice.includeNuvioLibrary)
+            },
             onDismiss = { activePickerName = null },
         )
         TrackingDataPicker.WATCH_PROGRESS -> TrackingAdaptivePicker(
@@ -445,11 +449,7 @@ private fun TrackingCustomKeysSection(
         CustomTrackingKeys.ensureLoaded()
         CustomTrackingKeys.customTraktClientId
     }.collectAsStateWithLifecycle()
-    val customSimklClientId by remember {
-        CustomTrackingKeys.ensureLoaded()
-        CustomTrackingKeys.customSimklClientId
-    }.collectAsStateWithLifecycle()
-    var activeDialog by rememberSaveable { mutableStateOf<String?>(null) }
+    var showTraktKeyDialog by rememberSaveable { mutableStateOf(false) }
 
     SettingsGroup(isTablet = isTablet) {
         SettingsSwitchRow(
@@ -466,26 +466,16 @@ private fun TrackingCustomKeysSection(
             description = "Paste your own Trakt Client ID so your Desktop, TV, and other devices share 1 connected app slot on Trakt. Leave blank for default.",
             value = desktopClientIdStatusLabel(customTraktClientId, TraktConfig.CLIENT_ID),
             isTablet = isTablet,
-            onClick = { activeDialog = "trakt" },
-        )
-        SettingsGroupDivider(isTablet = isTablet)
-        TrackingPreferenceActionRow(
-            title = "SIMKL Client ID",
-            description = "Paste your own SIMKL Client ID to enable SIMKL sign-in and tracking without rebuilding. Leave blank for default.",
-            value = desktopClientIdStatusLabel(customSimklClientId, SimklConfig.CLIENT_ID),
-            isTablet = isTablet,
-            onClick = { activeDialog = "simkl" },
+            onClick = { showTraktKeyDialog = true },
         )
     }
 
-    activeDialog?.let { target ->
-        val isTrakt = target == "trakt"
-        val initialValue = if (isTrakt) customTraktClientId else customSimklClientId
-        var draft by remember(target, initialValue) { mutableStateOf(initialValue) }
+    if (showTraktKeyDialog) {
+        var draft by remember(customTraktClientId) { mutableStateOf(customTraktClientId) }
         AlertDialog(
-            onDismissRequest = { activeDialog = null },
+            onDismissRequest = { showTraktKeyDialog = false },
             title = {
-                Text(if (isTrakt) "Trakt Client ID (1-slot multi-device)" else "SIMKL Client ID")
+                Text("Trakt Client ID (1-slot multi-device)")
             },
             text = {
                 Column(
@@ -493,11 +483,7 @@ private fun TrackingCustomKeysSection(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        text = if (isTrakt) {
-                            "Paste your own Trakt Client ID so every device using it counts as 1 connected app slot on Trakt. Sign out and back in after changing."
-                        } else {
-                            "Paste your own SIMKL Client ID to enable SIMKL sign-in and tracking without rebuilding."
-                        },
+                        text = "Paste your own Trakt Client ID so every device using it counts as 1 connected app slot on Trakt. Sign out and back in after changing.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -505,7 +491,7 @@ private fun TrackingCustomKeysSection(
                         value = draft,
                         onValueChange = { draft = it },
                         singleLine = true,
-                        label = { Text(if (isTrakt) "Trakt Client ID" else "SIMKL Client ID") },
+                        label = { Text("Trakt Client ID") },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -513,14 +499,9 @@ private fun TrackingCustomKeysSection(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (isTrakt) {
-                            CustomTrackingKeys.setCustomTraktClientId(draft)
-                            TraktAuthRepository.refreshCredentialsConfigured()
-                        } else {
-                            CustomTrackingKeys.setCustomSimklClientId(draft)
-                            SimklAuthRepository.refreshCredentialsConfigured()
-                        }
-                        activeDialog = null
+                        CustomTrackingKeys.setCustomTraktClientId(draft)
+                        TraktAuthRepository.refreshCredentialsConfigured()
+                        showTraktKeyDialog = false
                     },
                 ) {
                     Text("Save")
@@ -528,23 +509,18 @@ private fun TrackingCustomKeysSection(
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (initialValue.isNotBlank()) {
+                    if (customTraktClientId.isNotBlank()) {
                         TextButton(
                             onClick = {
-                                if (isTrakt) {
-                                    CustomTrackingKeys.setCustomTraktClientId("")
-                                    TraktAuthRepository.refreshCredentialsConfigured()
-                                } else {
-                                    CustomTrackingKeys.setCustomSimklClientId("")
-                                    SimklAuthRepository.refreshCredentialsConfigured()
-                                }
-                                activeDialog = null
+                                CustomTrackingKeys.setCustomTraktClientId("")
+                                TraktAuthRepository.refreshCredentialsConfigured()
+                                showTraktKeyDialog = false
                             },
                         ) {
                             Text("Use default")
                         }
                     }
-                    TextButton(onClick = { activeDialog = null }) {
+                    TextButton(onClick = { showTraktKeyDialog = false }) {
                         Text("Cancel")
                     }
                 }
@@ -689,6 +665,95 @@ private fun TrackingInlineErrorRow(
         TextButton(onClick = onRetry) {
             Text(stringResource(Res.string.action_retry))
         }
+    }
+}
+
+private data class DesktopLibrarySourceChoice(
+    val mode: LibrarySourceMode,
+    val includeNuvioLibrary: Boolean,
+)
+
+@Composable
+private fun desktopLibrarySourceChoiceLabel(choice: DesktopLibrarySourceChoice): String {
+    val nuvioLabel = stringResource(Res.string.trakt_library_source_nuvio)
+    return when {
+        choice.mode == LibrarySourceMode.LOCAL -> nuvioLabel
+        choice.includeNuvioLibrary -> "$nuvioLabel + ${librarySourceModeLabel(choice.mode)}"
+        else -> librarySourceModeLabel(choice.mode)
+    }
+}
+
+@Composable
+private fun librarySourceChoiceOptions(
+    traktConnected: Boolean,
+    simklConnected: Boolean,
+    mdblistConnected: Boolean,
+): List<TrackingPickerOption<DesktopLibrarySourceChoice>> {
+    val nuvioLabel = stringResource(Res.string.trakt_library_source_nuvio)
+    val traktAvailable = isTrackingBrandAvailable(TrackingBrand.TRAKT, traktConnected, simklConnected)
+    val simklAvailable = isTrackingBrandAvailable(TrackingBrand.SIMKL, traktConnected, simklConnected)
+    return buildList {
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.LOCAL, includeNuvioLibrary = false),
+                title = nuvioLabel,
+                description = stringResource(Res.string.settings_tracking_nuvio_library_description),
+            ),
+        )
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.TRAKT, includeNuvioLibrary = true),
+                title = "$nuvioLabel + ${stringResource(Res.string.trakt_library_source_trakt)}",
+                description = "Show both your Nuvio Library and Trakt lists together.",
+                enabled = traktAvailable,
+                unavailableReason = trackingUnavailableReason(TrackingBrand.TRAKT, traktAvailable),
+            ),
+        )
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.TRAKT, includeNuvioLibrary = false),
+                title = stringResource(Res.string.trakt_library_source_trakt),
+                description = stringResource(Res.string.settings_tracking_trakt_library_description),
+                enabled = traktAvailable,
+                unavailableReason = trackingUnavailableReason(TrackingBrand.TRAKT, traktAvailable),
+            ),
+        )
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.SIMKL, includeNuvioLibrary = true),
+                title = "$nuvioLabel + ${stringResource(Res.string.tracking_source_simkl)}",
+                description = "Show both your Nuvio Library and SIMKL lists together.",
+                enabled = simklAvailable,
+                unavailableReason = trackingUnavailableReason(TrackingBrand.SIMKL, simklAvailable),
+            ),
+        )
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.SIMKL, includeNuvioLibrary = false),
+                title = stringResource(Res.string.tracking_source_simkl),
+                description = stringResource(Res.string.settings_tracking_simkl_library_description),
+                enabled = simklAvailable,
+                unavailableReason = trackingUnavailableReason(TrackingBrand.SIMKL, simklAvailable),
+            ),
+        )
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.MDBLIST, includeNuvioLibrary = true),
+                title = "$nuvioLabel + ${stringResource(Res.string.tracking_source_mdblist)}",
+                description = "Show both your Nuvio Library and MDBList lists together.",
+                enabled = mdblistConnected,
+                unavailableReason = trackingUnavailableReason(TrackingBrand.MDBLIST, mdblistConnected),
+            ),
+        )
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.MDBLIST, includeNuvioLibrary = false),
+                title = stringResource(Res.string.tracking_source_mdblist),
+                description = stringResource(Res.string.settings_mdblist_library_description),
+                enabled = mdblistConnected,
+                unavailableReason = trackingUnavailableReason(TrackingBrand.MDBLIST, mdblistConnected),
+            ),
+        )
     }
 }
 
