@@ -43,11 +43,12 @@ object TraktCommentsRepository {
         forceRefresh: Boolean = false,
     ): TraktCommentsPage = coroutineScope {
         CustomTrackingKeys.ensureLoaded()
-        val tmdbDeferred = if (page == 1 && CustomTrackingKeys.tmdbReviewsEnabled.value) {
-            async { runCatching { TmdbReviewsRepository.getReviews(meta) }.getOrDefault(emptyList()) }
-        } else {
-            null
-        }
+        val tmdbDeferred: kotlinx.coroutines.Deferred<List<TraktCommentReview>>? =
+            if (page == 1 && CustomTrackingKeys.tmdbReviewsEnabled.value) {
+                async { runCatching { TmdbReviewsRepository.getReviews(meta) }.getOrDefault(emptyList()) }
+            } else {
+                null
+            }
         val traktResult = runCatching { getTraktCommentsPageInternal(meta, page, forceRefresh) }
         val tmdbReviews = tmdbDeferred?.await().orEmpty()
         val traktPage = traktResult.getOrNull()

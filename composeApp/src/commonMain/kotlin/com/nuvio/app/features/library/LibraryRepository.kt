@@ -90,7 +90,6 @@ object LibraryRepository {
         syncScope.launch {
             CustomTrackingKeys.ensureLoaded()
             CustomTrackingKeys.includeNuvioLibraryWithTracker
-                .distinctUntilChanged()
                 .drop(1)
                 .collectLatest { publish() }
         }
