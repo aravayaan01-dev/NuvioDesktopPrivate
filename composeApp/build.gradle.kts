@@ -410,6 +410,25 @@ fun jpackageCompatibleVersion(version: String): String {
         numbers += 0
     }
     numbers[0] = numbers[0].coerceAtLeast(1)
+    // Encode custom/prerelease revision into the 3rd MSI component so Windows Installer
+    // treats every custom update as a real Major Upgrade (no error 1638, no manual uninstall):
+    // e.g. 0.1.45-beta -> 1.1.4500, 0.1.45-beta.2 -> 1.1.4502, 0.1.45 -> 1.1.4550, 0.1.46-beta -> 1.1.4600.
+    val prerelease = version.substringAfter('-', missingDelimiterValue = "").substringBefore('+').trim()
+    val suffixRev = if (prerelease.isEmpty()) {
+        50
+    } else {
+        Regex("""(?:^|[.\-_])(\d+)$""")
+            .find(prerelease)
+            ?.groupValues?.get(1)
+            ?.toIntOrNull()
+            ?.coerceIn(0, 49)
+            ?: 0
+    }
+    val encodedBuild = numbers[2] * 100 + suffixRev
+    require(encodedBuild <= 65535) {
+        "Desktop package build number exceeds MSI limit (65535): $version"
+    }
+    numbers[2] = encodedBuild
     return numbers.joinToString(".")
 }
 
