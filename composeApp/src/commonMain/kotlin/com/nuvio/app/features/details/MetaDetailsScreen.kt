@@ -122,6 +122,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.nuvio.app.features.details.components.DetailActions
 import com.nuvio.app.features.details.components.CommentDetailSheet
+import com.nuvio.app.features.details.components.CommentsMode
 import com.nuvio.app.features.details.components.DetailAdditionalInfoSection
 import com.nuvio.app.features.details.components.DetailCastSection
 import com.nuvio.app.features.details.components.DetailCommentsSection
@@ -336,6 +337,18 @@ fun MetaDetailsScreen(
     var isCommentsLoading by remember(type, id) { mutableStateOf(false) }
     var isCommentsLoadingMore by remember(type, id) { mutableStateOf(false) }
     var commentsError by remember(type, id) { mutableStateOf<String?>(null) }
+    var commentsMode by remember(type, id) { mutableStateOf(CommentsMode.TITLE) }
+    var selectedCommentEpisode by remember(type, id) { mutableStateOf<MetaVideo?>(null) }
+    val commentEpisodes = remember(displayedMeta?.videos) {
+        displayedMeta?.videos.orEmpty()
+            .filter { it.season != null && it.episode != null && it.season > 0 }
+            .sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
+    }
+    val activeCommentEpisode = if (commentsMode == CommentsMode.EPISODE) {
+        selectedCommentEpisode ?: commentEpisodes.firstOrNull()
+    } else {
+        null
+    }
     var selectedComment by remember(type, id) { mutableStateOf<TraktCommentReview?>(null) }
     val detailsScope = rememberCoroutineScope()
     var showLibraryListPicker by remember(type, id) { mutableStateOf(false) }
@@ -422,7 +435,14 @@ fun MetaDetailsScreen(
         }
     }
 
-    LaunchedEffect(displayedMeta?.id, shouldShowComments, deferredMetaWorkAllowed) {
+    LaunchedEffect(
+        displayedMeta?.id,
+        shouldShowComments,
+        deferredMetaWorkAllowed,
+        commentsMode,
+        activeCommentEpisode?.season,
+        activeCommentEpisode?.episode,
+    ) {
         if (displayedMeta == null || !shouldShowComments) {
             comments = emptyList()
             commentsCurrentPage = 0
@@ -434,7 +454,12 @@ fun MetaDetailsScreen(
         isCommentsLoading = true
         commentsError = null
         try {
-            val result = TraktCommentsRepository.getCommentsPage(displayedMeta, page = 1)
+            val result = TraktCommentsRepository.getCommentsPage(
+                meta = displayedMeta,
+                page = 1,
+                season = activeCommentEpisode?.season,
+                episode = activeCommentEpisode?.episode,
+            )
             comments = result.items
             commentsCurrentPage = result.currentPage
             commentsPageCount = result.pageCount
@@ -1213,6 +1238,7 @@ fun MetaDetailsScreen(
                             comments = comments,
                             isCommentsLoading = isCommentsLoading,
                             commentsError = commentsError,
+                            keepCommentsSectionVisible = commentsMode == CommentsMode.EPISODE && commentEpisodes.isNotEmpty(),
                         )
                     }
                     val episodeSectionIndex = sectionGroups.indexOfFirst { group ->
@@ -1495,12 +1521,28 @@ fun MetaDetailsScreen(
                                         episodeListSeasons = episodeListSeasons,
                                         episodeListCurrentSeason = currentEpisodeListSeason,
                                         onEpisodeListSeasonSelect = { selectedEpisodeListSeason = it },
+                                        commentsMode = commentsMode,
+                                        commentEpisodes = commentEpisodes,
+                                        selectedCommentEpisode = activeCommentEpisode,
+                                        onCommentsModeSelected = { mode ->
+                                            commentsMode = mode
+                                            if (mode == CommentsMode.EPISODE && selectedCommentEpisode == null) {
+                                                selectedCommentEpisode = commentEpisodes.firstOrNull()
+                                            }
+                                        },
+                                        onCommentEpisodeSelected = { ep -> selectedCommentEpisode = ep },
                                         onRetryComments = {
                                             detailsScope.launch {
                                                 isCommentsLoading = true
                                                 commentsError = null
                                                 try {
-                                                    val result = TraktCommentsRepository.getCommentsPage(meta, page = 1, forceRefresh = true)
+                                                    val result = TraktCommentsRepository.getCommentsPage(
+                                                        meta = meta,
+                                                        page = 1,
+                                                        forceRefresh = true,
+                                                        season = activeCommentEpisode?.season,
+                                                        episode = activeCommentEpisode?.episode,
+                                                    )
                                                     comments = result.items
                                                     commentsCurrentPage = result.currentPage
                                                     commentsPageCount = result.pageCount
@@ -1515,7 +1557,12 @@ fun MetaDetailsScreen(
                                                 isCommentsLoadingMore = true
                                                 try {
                                                     val nextPage = commentsCurrentPage + 1
-                                                    val result = TraktCommentsRepository.getCommentsPage(meta, page = nextPage)
+                                                    val result = TraktCommentsRepository.getCommentsPage(
+                                                        meta = meta,
+                                                        page = nextPage,
+                                                        season = activeCommentEpisode?.season,
+                                                        episode = activeCommentEpisode?.episode,
+                                                    )
                                                     val existingIds = comments.map { it.id }.toSet()
                                                     val newComments = result.items.filter { it.id !in existingIds }
                                                     comments = comments + newComments
@@ -1667,12 +1714,28 @@ fun MetaDetailsScreen(
                                         episodeListSeasons = episodeListSeasons,
                                         episodeListCurrentSeason = currentEpisodeListSeason,
                                         onEpisodeListSeasonSelect = { selectedEpisodeListSeason = it },
+                                        commentsMode = commentsMode,
+                                        commentEpisodes = commentEpisodes,
+                                        selectedCommentEpisode = activeCommentEpisode,
+                                        onCommentsModeSelected = { mode ->
+                                            commentsMode = mode
+                                            if (mode == CommentsMode.EPISODE && selectedCommentEpisode == null) {
+                                                selectedCommentEpisode = commentEpisodes.firstOrNull()
+                                            }
+                                        },
+                                        onCommentEpisodeSelected = { ep -> selectedCommentEpisode = ep },
                                         onRetryComments = {
                                             detailsScope.launch {
                                                 isCommentsLoading = true
                                                 commentsError = null
                                                 try {
-                                                    val result = TraktCommentsRepository.getCommentsPage(meta, page = 1, forceRefresh = true)
+                                                    val result = TraktCommentsRepository.getCommentsPage(
+                                                        meta = meta,
+                                                        page = 1,
+                                                        forceRefresh = true,
+                                                        season = activeCommentEpisode?.season,
+                                                        episode = activeCommentEpisode?.episode,
+                                                    )
                                                     comments = result.items
                                                     commentsCurrentPage = result.currentPage
                                                     commentsPageCount = result.pageCount
@@ -1687,7 +1750,12 @@ fun MetaDetailsScreen(
                                                 isCommentsLoadingMore = true
                                                 try {
                                                     val nextPage = commentsCurrentPage + 1
-                                                    val result = TraktCommentsRepository.getCommentsPage(meta, page = nextPage)
+                                                    val result = TraktCommentsRepository.getCommentsPage(
+                                                        meta = meta,
+                                                        page = nextPage,
+                                                        season = activeCommentEpisode?.season,
+                                                        episode = activeCommentEpisode?.episode,
+                                                    )
                                                     val existingIds = comments.map { it.id }.toSet()
                                                     val newComments = result.items.filter { it.id !in existingIds }
                                                     comments = comments + newComments
@@ -2494,6 +2562,11 @@ private fun LazyListScope.configuredMetaSectionItems(
     episodeListSeasons: List<Int>,
     episodeListCurrentSeason: Int?,
     onEpisodeListSeasonSelect: (Int) -> Unit,
+    commentsMode: CommentsMode = CommentsMode.TITLE,
+    commentEpisodes: List<MetaVideo> = emptyList(),
+    selectedCommentEpisode: MetaVideo? = null,
+    onCommentsModeSelected: (CommentsMode) -> Unit = {},
+    onCommentEpisodeSelected: (MetaVideo) -> Unit = {},
     onRetryComments: () -> Unit,
     onLoadMoreComments: () -> Unit,
     onCommentClick: (TraktCommentReview) -> Unit,
@@ -2555,6 +2628,11 @@ private fun LazyListScope.configuredMetaSectionItems(
                     commentsPageCount = commentsPageCount,
                     commentsError = commentsError,
                     episodeImdbRatings = episodeImdbRatings,
+                    commentsMode = commentsMode,
+                    commentEpisodes = commentEpisodes,
+                    selectedCommentEpisode = selectedCommentEpisode,
+                    onCommentsModeSelected = onCommentsModeSelected,
+                    onCommentEpisodeSelected = onCommentEpisodeSelected,
                     onRetryComments = onRetryComments,
                     onLoadMoreComments = onLoadMoreComments,
                     onCommentClick = onCommentClick,
@@ -2685,13 +2763,14 @@ private fun metaSectionHasContent(
     comments: List<TraktCommentReview>,
     isCommentsLoading: Boolean,
     commentsError: String?,
+    keepCommentsSectionVisible: Boolean = false,
 ): Boolean =
     when (key) {
         MetaScreenSectionKey.ACTIONS -> true
         MetaScreenSectionKey.OVERVIEW -> true
         MetaScreenSectionKey.PRODUCTION -> hasProductionSection
         MetaScreenSectionKey.CAST -> meta.cast.isNotEmpty()
-        MetaScreenSectionKey.COMMENTS -> shouldShowComments && (isCommentsLoading || comments.isNotEmpty() || !commentsError.isNullOrBlank())
+        MetaScreenSectionKey.COMMENTS -> shouldShowComments && (isCommentsLoading || comments.isNotEmpty() || !commentsError.isNullOrBlank() || keepCommentsSectionVisible)
         MetaScreenSectionKey.TRAILERS -> hasTrailersSection
         MetaScreenSectionKey.EPISODES -> hasEpisodes
         MetaScreenSectionKey.DETAILS -> hasAdditionalInfoSection
@@ -2738,6 +2817,11 @@ private fun ConfiguredMetaSections(
     commentsPageCount: Int,
     commentsError: String?,
     episodeImdbRatings: Map<Pair<Int, Int>, Double>,
+    commentsMode: CommentsMode = CommentsMode.TITLE,
+    commentEpisodes: List<MetaVideo> = emptyList(),
+    selectedCommentEpisode: MetaVideo? = null,
+    onCommentsModeSelected: (CommentsMode) -> Unit = {},
+    onCommentEpisodeSelected: (MetaVideo) -> Unit = {},
     onRetryComments: () -> Unit,
     onLoadMoreComments: () -> Unit,
     onCommentClick: (TraktCommentReview) -> Unit,
@@ -2800,7 +2884,7 @@ private fun ConfiguredMetaSections(
                 )
             }
             MetaScreenSectionKey.COMMENTS -> {
-                if (shouldShowComments && (isCommentsLoading || comments.isNotEmpty() || !commentsError.isNullOrBlank())) {
+                if (shouldShowComments && (isCommentsLoading || comments.isNotEmpty() || !commentsError.isNullOrBlank() || (commentsMode == CommentsMode.EPISODE && commentEpisodes.isNotEmpty()))) {
                     DetailCommentsSection(
                         comments = comments,
                         isLoading = isCommentsLoading,
@@ -2812,6 +2896,11 @@ private fun ConfiguredMetaSections(
                         onCommentClick = onCommentClick,
                         showHeader = showHeader,
                         horizontalScrollPadding = horizontalScrollPadding,
+                        commentsMode = commentsMode,
+                        availableEpisodes = commentEpisodes,
+                        selectedEpisode = selectedCommentEpisode,
+                        onCommentsModeSelected = onCommentsModeSelected,
+                        onEpisodeSelected = onCommentEpisodeSelected,
                     )
                 }
             }

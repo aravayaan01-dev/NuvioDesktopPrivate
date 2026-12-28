@@ -19,13 +19,22 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,12 +51,20 @@ import com.nuvio.app.core.ui.nuvioDesktopDragScroll
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioHorizontalScrollBleed
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
+import com.nuvio.app.features.details.MetaVideo
+import com.nuvio.app.features.tracking.CustomTrackingKeys
 import com.nuvio.app.features.trakt.CommentSource
 import com.nuvio.app.features.trakt.TraktCommentReview
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+
+enum class CommentsMode {
+    TITLE,
+    EPISODE,
+}
 
 @Composable
 fun DetailCommentsSection(
@@ -62,6 +79,11 @@ fun DetailCommentsSection(
     modifier: Modifier = Modifier,
     showHeader: Boolean = true,
     horizontalScrollPadding: Dp = 0.dp,
+    commentsMode: CommentsMode = CommentsMode.TITLE,
+    availableEpisodes: List<MetaVideo> = emptyList(),
+    selectedEpisode: MetaVideo? = null,
+    onCommentsModeSelected: (CommentsMode) -> Unit = {},
+    onEpisodeSelected: (MetaVideo) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
 
@@ -80,7 +102,13 @@ fun DetailCommentsSection(
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (showHeader) {
-            CommentsHeader()
+            CommentsHeader(
+                commentsMode = commentsMode,
+                availableEpisodes = availableEpisodes,
+                selectedEpisode = selectedEpisode,
+                onCommentsModeSelected = onCommentsModeSelected,
+                onEpisodeSelected = onEpisodeSelected,
+            )
             Spacer(modifier = Modifier.height(12.dp))
         }
 
@@ -160,19 +188,149 @@ fun DetailCommentsSection(
 }
 
 @Composable
-private fun CommentsHeader() {
+private fun CommentsHeader(
+    commentsMode: CommentsMode,
+    availableEpisodes: List<MetaVideo>,
+    selectedEpisode: MetaVideo?,
+    onCommentsModeSelected: (CommentsMode) -> Unit,
+    onEpisodeSelected: (MetaVideo) -> Unit,
+) {
+    val tmdbReviewsEnabled by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.tmdbReviewsEnabled
+    }.collectAsStateWithLifecycle()
+    var episodeMenuExpanded by remember { mutableStateOf(false) }
+
     BoxWithConstraints {
         val isTablet = maxWidth >= 720.dp
         val titleSize = if (isTablet) 22.sp else 20.sp
 
-        Text(
-            text = stringResource(Res.string.detail_comments_title),
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = titleSize,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = MaterialTheme.colorScheme.onBackground,
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(Res.string.detail_comments_title),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = titleSize,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+
+                if (availableEpisodes.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CommentModePill(
+                            text = "Show",
+                            selected = commentsMode == CommentsMode.TITLE,
+                            onClick = { onCommentsModeSelected(CommentsMode.TITLE) },
+                        )
+                        Box {
+                            val epLabel = if (commentsMode == CommentsMode.EPISODE && selectedEpisode != null) {
+                                "S${selectedEpisode.season ?: 0}E${selectedEpisode.episode ?: 0}"
+                            } else {
+                                "Episode"
+                            }
+                            CommentModePill(
+                                text = epLabel,
+                                selected = commentsMode == CommentsMode.EPISODE,
+                                showDropdownArrow = true,
+                                onClick = {
+                                    if (commentsMode == CommentsMode.EPISODE) {
+                                        episodeMenuExpanded = true
+                                    } else {
+                                        onCommentsModeSelected(CommentsMode.EPISODE)
+                                    }
+                                },
+                            )
+                            DropdownMenu(
+                                expanded = episodeMenuExpanded,
+                                onDismissRequest = { episodeMenuExpanded = false },
+                            ) {
+                                availableEpisodes.forEach { ep ->
+                                    val code = "S${ep.season ?: 0}E${ep.episode ?: 0}"
+                                    val titlePart = ep.title.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "$code$titlePart",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        onClick = {
+                                            episodeMenuExpanded = false
+                                            onEpisodeSelected(ep)
+                                            onCommentsModeSelected(CommentsMode.EPISODE)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val subtitle = when {
+                commentsMode == CommentsMode.EPISODE && selectedEpisode != null ->
+                    "Trakt reviews for S${selectedEpisode.season ?: 0}E${selectedEpisode.episode ?: 0}"
+                tmdbReviewsEnabled -> "Reviews from Trakt and TMDB"
+                else -> "Reviews from Trakt"
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommentModePill(
+    text: String,
+    selected: Boolean,
+    showDropdownArrow: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
+            if (showDropdownArrow) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
     }
 }
 
@@ -207,6 +365,7 @@ private fun CommentCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(cardHeight)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -233,7 +392,7 @@ private fun CommentCard(
                     },
                     maxLines = 5,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f, fill = true),
                 )
 
                 Row(

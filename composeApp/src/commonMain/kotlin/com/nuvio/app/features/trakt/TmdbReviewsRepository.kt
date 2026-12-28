@@ -14,6 +14,11 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val TMDB_REVIEWS_CACHE_TTL_MS = 10 * 60_000L
+private val TMDB_SPOILER_TAG_REGEX = Regex("(?is)\\[spoiler\\].*?\\[/spoiler\\]|>!.*?!<")
+private val TMDB_SPOILER_MARKER_REGEX = Regex("\\[/?spoiler\\]|>!|!<", RegexOption.IGNORE_CASE)
+private val TMDB_SPOILER_PHRASE_REGEX = Regex(
+    "(?i)(\\*{1,2}\\s*spoilers?\\s*\\*{1,2}|\\bspoilers?\\s*:|\\b(?:spoilers?\\s+(?:alert|warning|ahead)|contains\\s+spoilers?|major\\s+spoilers?)\\b)",
+)
 
 internal object TmdbReviewsRepository {
     private val json = Json { ignoreUnknownKeys = true }
@@ -62,13 +67,17 @@ internal object TmdbReviewsRepository {
                 val username = dto.authorDetails?.username?.takeIf { it.isNotBlank() }
                 val rating = dto.authorDetails?.rating?.roundToInt()?.takeIf { it in 1..10 }
                 val stableId = -(abs(dto.id.hashCode().toLong()) + 1_000_000L + idx.toLong())
+                val rawContent = dto.content.orEmpty().trim()
+                val hasSpoiler = TMDB_SPOILER_TAG_REGEX.containsMatchIn(rawContent) ||
+                    TMDB_SPOILER_PHRASE_REGEX.containsMatchIn(rawContent)
+                val cleanedContent = rawContent.replace(TMDB_SPOILER_MARKER_REGEX, "").trim()
                 TraktCommentReview(
                     id = stableId,
                     authorDisplayName = displayName,
                     authorUsername = username,
-                    comment = dto.content.orEmpty().trim(),
+                    comment = cleanedContent,
                     spoiler = false,
-                    containsInlineSpoilers = false,
+                    containsInlineSpoilers = hasSpoiler,
                     review = true,
                     likes = 0,
                     rating = rating,

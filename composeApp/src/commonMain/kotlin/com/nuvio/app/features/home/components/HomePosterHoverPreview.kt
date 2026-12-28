@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.build.TrailerPlaybackMode
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
@@ -82,20 +84,32 @@ import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
 import com.nuvio.app.core.ui.secondaryClick
 import com.nuvio.app.core.ui.platformTouchScroll
 import com.nuvio.app.features.home.MetaPreview
+import com.nuvio.app.features.home.stableKey
+import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.details.MetaExternalRating
 import com.nuvio.app.features.details.components.DetailIconAction
+import com.nuvio.app.features.details.components.ImdbRatingSourceLabel
+import com.nuvio.app.features.details.components.ImdbYellow
+import com.nuvio.app.features.details.components.RatingsRow
+import com.nuvio.app.features.details.components.formatOneDecimal
 import com.nuvio.app.features.library.LibraryRepository
 import com.nuvio.app.features.library.PendingTrackingMembershipRemoval
 import com.nuvio.app.features.library.TrackingMembershipRemovalConfirmationHost
 import com.nuvio.app.features.library.executeTrackingMembershipOperation
 import com.nuvio.app.features.library.showTrackingMembershipRewriteFeedback
 import com.nuvio.app.features.library.toLibraryItem
+import com.nuvio.app.features.mdblist.MdbListMetadataService
+import com.nuvio.app.features.mdblist.MdbListSettingsRepository
 import com.nuvio.app.features.trailer.TrailerPlaybackSource
 import com.nuvio.app.features.tracking.TrackingMembershipApplyResult
 import com.nuvio.app.features.tracking.TrackingProviderId
 import com.nuvio.app.features.watching.application.WatchingActions
 import com.nuvio.app.isDesktop
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.hero_add_to_library
 import nuvio.composeapp.generated.resources.hero_mark_unwatched
@@ -110,7 +124,9 @@ private const val HoverPreviewCloseDelayMillis = 120L
 private const val HoverPreviewEnterDurationMillis = 260
 private const val HoverPreviewExitDurationMillis = 170
 private const val HoverTrailerExtractionDebounceMillis = 1_000L
+private const val HoverRatingsTimeoutMillis = 5_000L
 private val HoverPreviewWidth = 420.dp
+private val hoverMdbRatingsCache = mutableMapOf<String, List<MetaExternalRating>>()
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -169,6 +185,7 @@ internal fun HomePosterHoverPreview(
                 trailerPlaybackEnabled = trailerPlaybackEnabled,
                 trailerSoundEnabled = posterCardStyle.hoverPreviewTrailerSoundEnabled,
                 trailerStartSeconds = posterCardStyle.hoverPreviewTrailerStartSeconds,
+                trailerInstant = posterCardStyle.hoverPreviewTrailerInstant,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
@@ -198,6 +215,7 @@ private fun HomePosterHoverPreviewActiveHost(
     trailerPlaybackEnabled: Boolean,
     trailerSoundEnabled: Boolean,
     trailerStartSeconds: Int,
+    trailerInstant: Boolean,
     onClick: (() -> Unit)?,
     onLongClick: (() -> Unit)?,
 ) {
@@ -210,6 +228,18 @@ private fun HomePosterHoverPreviewActiveHost(
         mutableStateOf<TrailerPlaybackSource?>(null)
     }
     var previewIsSaved by remember(item.type, item.id) { mutableStateOf(false) }
+    val mdbListSettings by remember {
+        MdbListSettingsRepository.ensureLoaded()
+        MdbListSettingsRepository.uiState
+    }.collectAsStateWithLifecycle()
+    val ratingsCacheKey = remember(item.type, item.id, mdbListSettings.enabledProvidersInPriorityOrder()) {
+        "${item.stableKey()}|${mdbListSettings.enabledProvidersInPriorityOrder().joinToString(",")}"
+    }
+    var mdbListRatings by remember(ratingsCacheKey, item.externalRatings) {
+        mutableStateOf(
+            item.externalRatings.ifEmpty { hoverMdbRatingsCache[ratingsCacheKey].orEmpty() },
+        )
+    }
     val actionScope = rememberCoroutineScope()
     val libraryItem = remember(item) { item.toLibraryItem(savedAtEpochMs = 0L) }
     val trackingListsUpdateFailedMessage = stringResource(Res.string.tracking_lists_update_failed)
@@ -248,14 +278,16 @@ private fun HomePosterHoverPreviewActiveHost(
         }
     }
 
-    LaunchedEffect(anchorHovered, trailerPlaybackEnabled) {
+    LaunchedEffect(anchorHovered, trailerPlaybackEnabled, trailerInstant) {
         if (
             anchorHovered &&
             trailerPlaybackEnabled &&
             trailerPlaybackSource == null &&
             !trailerResolutionPending
         ) {
-            delay(HoverTrailerExtractionDebounceMillis)
+            if (!trailerInstant) {
+                delay(HoverTrailerExtractionDebounceMillis)
+            }
             trailerResolutionPending = true
             trailerRequestId += 1
         }
@@ -283,6 +315,34 @@ private fun HomePosterHoverPreviewActiveHost(
     LaunchedEffect(popupMounted, item.type, item.id) {
         if (popupMounted) {
             previewIsSaved = LibraryRepository.isSaved(item.id, item.type)
+        }
+    }
+
+    LaunchedEffect(popupMounted, ratingsCacheKey, mdbListSettings) {
+        if (!popupMounted || !mdbListSettings.isActive || mdbListRatings.isNotEmpty()) return@LaunchedEffect
+        val loaded = try {
+            val seed = MetaDetails(id = item.id, type = item.type, name = item.name)
+            val meta = if (MdbListMetadataService.shouldFetchForMeta(seed, item.id, mdbListSettings)) {
+                seed
+            } else {
+                MetaDetailsRepository.peek(type = item.type, id = item.id)
+                    ?: MetaDetailsRepository.fetch(type = item.type, id = item.id)
+                    ?: return@LaunchedEffect
+            }
+            withTimeoutOrNull(HoverRatingsTimeoutMillis) {
+                MdbListMetadataService.enrichMeta(
+                    meta = meta,
+                    fallbackItemId = item.id,
+                    settings = mdbListSettings,
+                ).externalRatings
+            }.orEmpty()
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            emptyList()
+        }
+        if (loaded.isNotEmpty()) {
+            hoverMdbRatingsCache[ratingsCacheKey] = loaded
+            mdbListRatings = loaded
         }
     }
 
@@ -379,7 +439,10 @@ private fun HomePosterHoverPreviewActiveHost(
                     trailerEnabled = trailerPlaybackEnabled,
                     trailerSoundEnabled = trailerSoundEnabled,
                     trailerStartSeconds = trailerStartSeconds,
+                    trailerInstant = trailerInstant,
                     trailerPlaybackSource = trailerPlaybackSource,
+                    mdbListRatings = mdbListRatings,
+                    ratingOrder = mdbListSettings.ratingOrder,
                     modifier = Modifier
                         .platformTouchScroll()
                         .hoverable(previewInteractionSource)
@@ -406,7 +469,10 @@ private fun HomePosterPreviewCard(
     trailerEnabled: Boolean,
     trailerSoundEnabled: Boolean,
     trailerStartSeconds: Int,
+    trailerInstant: Boolean,
     trailerPlaybackSource: TrailerPlaybackSource?,
+    mdbListRatings: List<MetaExternalRating>,
+    ratingOrder: List<String>,
     modifier: Modifier,
     onClick: (() -> Unit)?,
     onLongClick: (() -> Unit)?,
@@ -459,6 +525,7 @@ private fun HomePosterPreviewCard(
                     playbackSource = trailerPlaybackSource,
                     soundEnabled = trailerSoundEnabled,
                     startPositionSeconds = trailerStartSeconds,
+                    instant = trailerInstant,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -520,13 +587,64 @@ private fun HomePosterPreviewCard(
             ),
             verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s10),
         ) {
-            Text(
-                text = item.previewMetadataLine(),
-                style = MaterialTheme.typography.labelLarge,
-                color = tokens.colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val baseMetaParts = item.previewBaseMetadataParts()
+            val formattedImdb = item.imdbRating?.trim()
+                ?.takeIf { mdbListRatings.isEmpty() }
+                ?.toDoubleOrNull()
+                ?.takeIf { it > 0.0 }
+                ?.let(::formatOneDecimal)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                baseMetaParts.forEachIndexed { index, part ->
+                    if (index > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(3.5.dp)
+                                .clip(CircleShape)
+                                .background(tokens.colors.textSecondary.copy(alpha = 0.7f)),
+                        )
+                    }
+                    Text(
+                        text = part,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = tokens.colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                formattedImdb?.let { score ->
+                    if (baseMetaParts.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(3.5.dp)
+                                .clip(CircleShape)
+                                .background(tokens.colors.textSecondary.copy(alpha = 0.7f)),
+                        )
+                    }
+                    val imdbStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ImdbRatingSourceLabel(storeTextStyle = imdbStyle)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = score,
+                            style = imdbStyle,
+                            color = ImdbYellow,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            if (mdbListRatings.isNotEmpty()) {
+                RatingsRow(
+                    ratings = mdbListRatings,
+                    maxItems = Int.MAX_VALUE,
+                    order = ratingOrder,
+                )
+            }
 
             item.genres
                 .take(3)
@@ -624,7 +742,7 @@ private fun HomePosterPreviewCard(
     }
 }
 
-private fun MetaPreview.previewMetadataLine(): String =
+private fun MetaPreview.previewBaseMetadataParts(): List<String> =
     buildList {
         add(type.replaceFirstChar(Char::uppercase))
         releaseInfo
@@ -632,11 +750,7 @@ private fun MetaPreview.previewMetadataLine(): String =
             ?.let(::formatReleaseDateForDisplay)
             ?.takeIf { it.isNotBlank() }
             ?.let(::add)
-        imdbRating
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?.let { add("IMDb $it") }
-    }.joinToString(" • ")
+    }
 
 private class HomePosterPreviewPositionProvider(
     private val edgeMarginPx: Int,

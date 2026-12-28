@@ -358,7 +358,7 @@ private fun TrackingDataSources(
                 onClick = { activePickerName = TrackingDataPicker.MORE_LIKE_THIS.name },
             )
         }
-        if (simklConnected || mdblistConnected) {
+        if (traktConnected || simklConnected || mdblistConnected) {
             val effectiveRatingSource = settingsUiState.ratingSource?.takeIf { it in connectedProviders }
             val ratingsFallback = settingsUiState.ratingSource?.takeIf { effectiveRatingSource == null }?.let { source ->
                 stringResource(
@@ -879,6 +879,12 @@ private fun recommendationsSourceOptions(
             unavailableReason = trackingUnavailableReason(TrackingBrand.TRAKT, traktAvailable),
         ),
         TrackingPickerOption(
+            value = MoreLikeThisSourcePreference.TRAKT_THEN_TMDB,
+            title = "Trakt (fallback to TMDB)",
+            description = "Use Trakt recommendations first; automatically fall back to TMDB if unavailable or empty.",
+            enabled = true,
+        ),
+        TrackingPickerOption(
             value = MoreLikeThisSourcePreference.SIMKL,
             title = stringResource(Res.string.trakt_more_like_this_source_simkl),
             description = stringResource(Res.string.settings_tracking_simkl_recommendations_description),
@@ -955,6 +961,7 @@ private fun watchProgressSourceLabel(source: WatchProgressSource): String = when
 @Composable
 private fun moreLikeThisSourceLabel(source: MoreLikeThisSourcePreference): String = when (source) {
     MoreLikeThisSourcePreference.TRAKT -> stringResource(Res.string.trakt_more_like_this_source_trakt)
+    MoreLikeThisSourcePreference.TRAKT_THEN_TMDB -> "Trakt (fallback to TMDB)"
     MoreLikeThisSourcePreference.TMDB -> stringResource(Res.string.trakt_more_like_this_source_tmdb)
     MoreLikeThisSourcePreference.SIMKL -> stringResource(Res.string.trakt_more_like_this_source_simkl)
 }

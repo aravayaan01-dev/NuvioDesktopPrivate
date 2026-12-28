@@ -494,10 +494,12 @@ object MetaDetailsRepository {
                 log.w { "Failed to load Trakt related titles for ${meta.id}: ${error.message}" }
             }.getOrDefault(emptyList())
 
-            return meta.copy(
-                moreLikeThis = items,
-                moreLikeThisSource = MoreLikeThisSource.TRAKT.takeIf { items.isNotEmpty() },
-            )
+            if (items.isNotEmpty() || trackingSettings.moreLikeThisSource == MoreLikeThisSourcePreference.TRAKT) {
+                return meta.copy(
+                    moreLikeThis = items,
+                    moreLikeThisSource = MoreLikeThisSource.TRAKT.takeIf { items.isNotEmpty() },
+                )
+            }
         }
 
         val tmdbSettings = TmdbSettingsRepository.snapshot()

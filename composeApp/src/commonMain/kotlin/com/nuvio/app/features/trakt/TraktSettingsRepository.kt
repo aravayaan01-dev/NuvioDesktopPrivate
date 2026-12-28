@@ -47,6 +47,7 @@ val TraktContinueWatchingDaysOptions: List<Int> = listOf(
 @Serializable
 enum class MoreLikeThisSourcePreference {
     TRAKT,
+    TRAKT_THEN_TMDB,
     TMDB,
     SIMKL;
 
@@ -289,4 +290,9 @@ fun shouldUseTraktLibrary(
 fun shouldUseTraktMoreLikeThis(
     isAuthenticated: Boolean,
     source: MoreLikeThisSourcePreference,
-): Boolean = isAuthenticated && source == MoreLikeThisSourcePreference.TRAKT
+): Boolean = when (source) {
+    MoreLikeThisSourcePreference.TRAKT -> isAuthenticated
+    MoreLikeThisSourcePreference.TRAKT_THEN_TMDB ->
+        isAuthenticated || TraktAuthRepository.publicReadHeaders() != null
+    else -> false
+}

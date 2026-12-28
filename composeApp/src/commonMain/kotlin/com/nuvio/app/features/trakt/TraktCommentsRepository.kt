@@ -41,15 +41,20 @@ object TraktCommentsRepository {
         meta: MetaDetails,
         page: Int = 1,
         forceRefresh: Boolean = false,
+        season: Int? = null,
+        episode: Int? = null,
     ): TraktCommentsPage = coroutineScope {
+        val isEpisode = season != null && episode != null
         CustomTrackingKeys.ensureLoaded()
         val tmdbDeferred: kotlinx.coroutines.Deferred<List<TraktCommentReview>>? =
-            if (page == 1 && CustomTrackingKeys.tmdbReviewsEnabled.value) {
+            if (!isEpisode && page == 1 && CustomTrackingKeys.tmdbReviewsEnabled.value) {
                 async { runCatching { TmdbReviewsRepository.getReviews(meta) }.getOrDefault(emptyList()) }
             } else {
                 null
             }
-        val traktResult = runCatching { getTraktCommentsPageInternal(meta, page, forceRefresh) }
+        val traktResult = runCatching {
+            getTraktCommentsPageInternal(meta, page, forceRefresh, season, episode)
+        }
         val tmdbReviews = tmdbDeferred?.await().orEmpty()
         val traktPage = traktResult.getOrNull()
         if (traktPage == null) {
@@ -95,10 +100,17 @@ object TraktCommentsRepository {
         meta: MetaDetails,
         page: Int = 1,
         forceRefresh: Boolean = false,
+        season: Int? = null,
+        episode: Int? = null,
     ): TraktCommentsPage {
         val target = resolveCommentsTarget(meta)
             ?: return TraktCommentsPage(emptyList(), page, 0, 0)
-        val cacheKey = "${target.type.apiValue}|${target.pathId}"
+        val isEpisode = target.type == TraktCommentsType.SHOW && season != null && episode != null
+        val cacheKey = if (isEpisode) {
+            "episode|${target.pathId}|$season|$episode"
+        } else {
+            "${target.type.apiValue}|${target.pathId}"
+        }
 
         if (forceRefresh) {
             cacheMutex.withLock { cache.remove(cacheKey) }
@@ -125,11 +137,15 @@ object TraktCommentsRepository {
         val headers = commentsHeaders()
             ?: return TraktCommentsPage(emptyList(), page, 0, 0)
 
-        val endpoint = when (target.type) {
-            TraktCommentsType.MOVIE -> "movies"
-            TraktCommentsType.SHOW -> "shows"
+        val url = if (isEpisode) {
+            "https://api.trakt.tv/shows/${target.pathId}/seasons/$season/episodes/$episode/comments/$COMMENTS_SORT?page=$page&limit=$COMMENTS_LIMIT"
+        } else {
+            val endpoint = when (target.type) {
+                TraktCommentsType.MOVIE -> "movies"
+                TraktCommentsType.SHOW -> "shows"
+            }
+            "https://api.trakt.tv/$endpoint/${target.pathId}/comments/$COMMENTS_SORT?page=$page&limit=$COMMENTS_LIMIT"
         }
-        val url = "https://api.trakt.tv/$endpoint/${target.pathId}/comments/$COMMENTS_SORT?page=$page&limit=$COMMENTS_LIMIT"
 
         val response = try {
             httpRequestRaw(

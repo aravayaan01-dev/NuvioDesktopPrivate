@@ -103,6 +103,15 @@ internal fun LazyListScope.hoverPreviewSettingsContent(
                         onCheckedChange = PosterCardStyleRepository::setHoverPreviewTrailerSoundEnabled,
                     )
                     SettingsGroupDivider(isTablet = isTablet)
+                    SettingsSwitchRow(
+                        title = "Instant trailer preview",
+                        description = "Start loading and playing hover trailers immediately instead of waiting a second.",
+                        checked = uiState.hoverPreviewTrailerInstant,
+                        enabled = uiState.hoverPreviewEnabled && uiState.hoverPreviewTrailerEnabled,
+                        isTablet = isTablet,
+                        onCheckedChange = PosterCardStyleRepository::setHoverPreviewTrailerInstant,
+                    )
+                    SettingsGroupDivider(isTablet = isTablet)
                     HoverPreviewTrailerStartSlider(
                         isTablet = isTablet,
                         enabled = uiState.hoverPreviewEnabled && uiState.hoverPreviewTrailerEnabled,

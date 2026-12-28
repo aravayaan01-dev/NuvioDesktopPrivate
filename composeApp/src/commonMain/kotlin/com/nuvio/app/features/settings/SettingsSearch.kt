@@ -519,6 +519,15 @@ internal fun settingsSearchEntries(
             title = hoverPreviewPage,
             description = stringResource(Res.string.settings_appearance_hover_preview_description),
         )
+        addRow(
+            page = SettingsPage.HoverPreview,
+            key = "hover-preview-instant-trailer",
+            title = "Instant trailer preview",
+            description = "Start loading and playing hover trailers immediately instead of waiting a second.",
+            pageLabel = hoverPreviewPage,
+            section = hoverPreviewPage,
+            category = generalCategory,
+        )
     }
 
     addPage(

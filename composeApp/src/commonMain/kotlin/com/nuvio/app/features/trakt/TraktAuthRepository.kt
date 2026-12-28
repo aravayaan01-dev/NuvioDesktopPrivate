@@ -136,6 +136,7 @@ object TraktAuthRepository : TrackingAuthProvider {
         val clientId = CustomTrackingKeys.effectiveTraktClientId()
         if (clientId.isBlank()) return null
         return mapOf(
+            "Content-Type" to "application/json",
             "trakt-api-version" to API_VERSION,
             "trakt-api-key" to clientId,
         )
