@@ -55,7 +55,7 @@ actual object AppUpdaterPlatform {
 
     actual val releaseSource: AppUpdateReleaseSource = AppUpdateReleaseSource(
         owner = "aravayaan01-dev",
-        repo = "NuvioDesktopPrivate",
+        repo = "NuvioElevatedDesktop",
         channelBranch = null,
         includePrereleases = true,
         userAgent = "NuvioDesktop",
