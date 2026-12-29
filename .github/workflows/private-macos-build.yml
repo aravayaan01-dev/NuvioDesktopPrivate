@@ -64,7 +64,7 @@ jobs:
     name: Build macOS Apple Silicon (arm64) DMG
     needs: metadata
     if: github.event_name == 'push' || inputs.arch == 'arm64' || inputs.arch == 'all'
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 45
     env:
       MACOS_ARCH: arm64

@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - Dev
+    paths-ignore:
+      - ".github/workflows/private-macos-build.yml"
   workflow_dispatch:
     inputs:
       target:
