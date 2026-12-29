@@ -170,7 +170,30 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
                 |package com.nuvio.app.features.mdblist
                 |
                 |object MdbListConfig {
-                |    const val CLIENT_ID = "${props.getProperty("MDBLIST_CLIENT_ID", "")}" 
+                |    const val CLIENT_ID = "${props.getProperty("MDBLIST_CLIENT_ID", "")}"
+                |    const val API_KEY = "${props.getProperty("MDBLIST_API_KEY", "")}"
+                |}
+                """.trimMargin()
+            )
+        }
+
+        outDir.resolve("com/nuvio/app/features/wetrakr").apply {
+            mkdirs()
+            resolve("WeTrakrConfig.kt").writeText(
+                """
+                |package com.nuvio.app.features.wetrakr
+                |
+                |object WeTrakrConfig {
+                |    const val CLIENT_ID = "${props.getProperty("WETRAKR_CLIENT_ID", "")}"
+                |    const val API_BASE_URL = "https://api.wetrakr.com"
+                |    const val API_VERSION = "1"
+                |    const val WEBSITE_URL = "https://wetrakr.com"
+                |    const val DEFAULT_VERIFICATION_URL = "https://wetrakr.com/activate"
+                |    const val USER_AGENT = "NuvioDesktop"
+                |    const val IMAGE_BASE_URL = "https://image.tmdb.org/t/p"
+                |
+                |    val isConfigured: Boolean
+                |        get() = CLIENT_ID.isNotBlank()
                 |}
                 """.trimMargin()
             )

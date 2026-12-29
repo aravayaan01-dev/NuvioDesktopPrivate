@@ -106,6 +106,9 @@ jobs:
         env:
           TRAKT_CLIENT_ID_SECRET: ${{ secrets.TRAKT_CLIENT_ID }}
           SIMKL_CLIENT_ID_SECRET: ${{ secrets.SIMKL_CLIENT_ID }}
+          MDBLIST_CLIENT_ID_SECRET: ${{ secrets.MDBLIST_CLIENT_ID }}
+          MDBLIST_API_KEY_SECRET: ${{ secrets.MDBLIST_API_KEY }}
+          WETRAKR_CLIENT_ID_SECRET: ${{ secrets.WETRAKR_CLIENT_ID }}
         run: |
           $ErrorActionPreference = 'Stop'
           $lines = @()
@@ -130,6 +133,18 @@ jobs:
           if (-not [string]::IsNullOrWhiteSpace($env:SIMKL_CLIENT_ID_SECRET)) {
             $lines = $lines | Where-Object { $_ -notmatch '^\s*SIMKL_CLIENT_ID=' }
             $lines += "SIMKL_CLIENT_ID=$($env:SIMKL_CLIENT_ID_SECRET.Trim())"
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:MDBLIST_CLIENT_ID_SECRET)) {
+            $lines = $lines | Where-Object { $_ -notmatch '^\s*MDBLIST_CLIENT_ID=' }
+            $lines += "MDBLIST_CLIENT_ID=$($env:MDBLIST_CLIENT_ID_SECRET.Trim())"
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:MDBLIST_API_KEY_SECRET)) {
+            $lines = $lines | Where-Object { $_ -notmatch '^\s*MDBLIST_API_KEY=' }
+            $lines += "MDBLIST_API_KEY=$($env:MDBLIST_API_KEY_SECRET.Trim())"
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:WETRAKR_CLIENT_ID_SECRET)) {
+            $lines = $lines | Where-Object { $_ -notmatch '^\s*WETRAKR_CLIENT_ID=' }
+            $lines += "WETRAKR_CLIENT_ID=$($env:WETRAKR_CLIENT_ID_SECRET.Trim())"
           }
           Set-Content -Path "local.properties" -Value ($lines -join "`n") -Encoding UTF8
 

@@ -101,6 +101,9 @@ jobs:
         env:
           TRAKT_CLIENT_ID_SECRET: ${{ secrets.TRAKT_CLIENT_ID }}
           SIMKL_CLIENT_ID_SECRET: ${{ secrets.SIMKL_CLIENT_ID }}
+          MDBLIST_CLIENT_ID_SECRET: ${{ secrets.MDBLIST_CLIENT_ID }}
+          MDBLIST_API_KEY_SECRET: ${{ secrets.MDBLIST_API_KEY }}
+          WETRAKR_CLIENT_ID_SECRET: ${{ secrets.WETRAKR_CLIENT_ID }}
         run: |
           set -euo pipefail
           if [[ -n "${LOCAL_PROPERTIES_BASE64}" ]]; then
@@ -123,6 +126,18 @@ jobs:
           if [[ -n "${SIMKL_CLIENT_ID_SECRET}" ]]; then
             sed -i '' -E '/^[[:space:]]*SIMKL_CLIENT_ID=/d' local.properties
             printf '\nSIMKL_CLIENT_ID=%s\n' "${SIMKL_CLIENT_ID_SECRET}" >> local.properties
+          fi
+          if [[ -n "${MDBLIST_CLIENT_ID_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*MDBLIST_CLIENT_ID=/d' local.properties
+            printf '\nMDBLIST_CLIENT_ID=%s\n' "${MDBLIST_CLIENT_ID_SECRET}" >> local.properties
+          fi
+          if [[ -n "${MDBLIST_API_KEY_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*MDBLIST_API_KEY=/d' local.properties
+            printf '\nMDBLIST_API_KEY=%s\n' "${MDBLIST_API_KEY_SECRET}" >> local.properties
+          fi
+          if [[ -n "${WETRAKR_CLIENT_ID_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*WETRAKR_CLIENT_ID=/d' local.properties
+            printf '\nWETRAKR_CLIENT_ID=%s\n' "${WETRAKR_CLIENT_ID_SECRET}" >> local.properties
           fi
 
       - name: Build unsigned macOS arm64 DMG
@@ -199,6 +214,9 @@ jobs:
         env:
           TRAKT_CLIENT_ID_SECRET: ${{ secrets.TRAKT_CLIENT_ID }}
           SIMKL_CLIENT_ID_SECRET: ${{ secrets.SIMKL_CLIENT_ID }}
+          MDBLIST_CLIENT_ID_SECRET: ${{ secrets.MDBLIST_CLIENT_ID }}
+          MDBLIST_API_KEY_SECRET: ${{ secrets.MDBLIST_API_KEY }}
+          WETRAKR_CLIENT_ID_SECRET: ${{ secrets.WETRAKR_CLIENT_ID }}
         run: |
           set -euo pipefail
           if [[ -n "${LOCAL_PROPERTIES_BASE64}" ]]; then
@@ -221,6 +239,18 @@ jobs:
           if [[ -n "${SIMKL_CLIENT_ID_SECRET}" ]]; then
             sed -i '' -E '/^[[:space:]]*SIMKL_CLIENT_ID=/d' local.properties
             printf '\nSIMKL_CLIENT_ID=%s\n' "${SIMKL_CLIENT_ID_SECRET}" >> local.properties
+          fi
+          if [[ -n "${MDBLIST_CLIENT_ID_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*MDBLIST_CLIENT_ID=/d' local.properties
+            printf '\nMDBLIST_CLIENT_ID=%s\n' "${MDBLIST_CLIENT_ID_SECRET}" >> local.properties
+          fi
+          if [[ -n "${MDBLIST_API_KEY_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*MDBLIST_API_KEY=/d' local.properties
+            printf '\nMDBLIST_API_KEY=%s\n' "${MDBLIST_API_KEY_SECRET}" >> local.properties
+          fi
+          if [[ -n "${WETRAKR_CLIENT_ID_SECRET}" ]]; then
+            sed -i '' -E '/^[[:space:]]*WETRAKR_CLIENT_ID=/d' local.properties
+            printf '\nWETRAKR_CLIENT_ID=%s\n' "${WETRAKR_CLIENT_ID_SECRET}" >> local.properties
           fi
 
       - name: Build unsigned macOS x86_64 DMG

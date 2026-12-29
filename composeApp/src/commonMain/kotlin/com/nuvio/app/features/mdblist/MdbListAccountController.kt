@@ -82,6 +82,44 @@ class MdbListAccountController(
         return session.verificationUriComplete
     }
 
+    suspend fun connectWithApiKey(apiKey: String, requestedScope: MdbListAuthScope = store.scope()): Boolean {
+        return actions.withLock {
+            store.checkScope(requestedScope)
+            val trimmed = apiKey.trim()
+            if (trimmed.isEmpty()) return@withLock false
+            stopPolling()
+            mutableStatus.value = MdbListAccountStatus(requestedScope, isBusy = true)
+            var authorizedScope: MdbListAuthScope? = null
+            try {
+                auth.authorizeWithApiKey(trimmed, requestedScope)
+                authorizedScope = store.scope()
+                onConnected(authorizedScope)
+                if (store.isCurrent(authorizedScope)) {
+                    mutableStatus.value = MdbListAccountStatus(authorizedScope)
+                }
+                true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                authorizedScope?.let { store.clearAuth(it) }
+                val activeScope = store.scope()
+                if (activeScope.profileId == requestedScope.profileId) {
+                    mutableStatus.value = MdbListAccountStatus(
+                        activeScope,
+                        error = error.toMdbListSyncError(),
+                        authError = (error as? MdbListAuthException)?.error,
+                    )
+                }
+                false
+            } finally {
+                val activeScope = store.scope()
+                if (mutableStatus.value.scope?.profileId == requestedScope.profileId) {
+                    mutableStatus.value = mutableStatus.value.copy(scope = activeScope, isBusy = false)
+                }
+            }
+        }
+    }
+
     fun cancel(scope: MdbListAuthScope = store.scope()) {
         store.checkScope(scope)
         stopPolling()

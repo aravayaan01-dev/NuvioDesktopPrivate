@@ -49,6 +49,7 @@ private data class StoredPosterCardStylePreferences(
     val hoverPreviewTrailerSoundEnabled: Boolean = false,
     val hoverPreviewTrailerStartSeconds: Int = DefaultHoverPreviewTrailerStartSeconds,
     val hoverPreviewTrailerInstant: Boolean = false,
+    val hoverPreviewShowAllRatings: Boolean = true,
     val homeHeroTrailerEnabled: Boolean = false,
     val homeBackgroundMode: String? = null,
     val alwaysShowLandscapeClearlogo: Boolean = false,
@@ -68,6 +69,7 @@ data class PosterCardStyleUiState(
     val hoverPreviewTrailerSoundEnabled: Boolean = false,
     val hoverPreviewTrailerStartSeconds: Int = DefaultHoverPreviewTrailerStartSeconds,
     val hoverPreviewTrailerInstant: Boolean = false,
+    val hoverPreviewShowAllRatings: Boolean = true,
     val homeHeroTrailerEnabled: Boolean = false,
     val homeBackgroundMode: MetaScreenBackgroundMode = DefaultHomeBackgroundMode,
     val alwaysShowLandscapeClearlogo: Boolean = false,
@@ -193,6 +195,13 @@ object PosterCardStyleRepository {
         persist()
     }
 
+    fun setHoverPreviewShowAllRatings(enabled: Boolean) {
+        ensureLoaded()
+        if (_uiState.value.hoverPreviewShowAllRatings == enabled) return
+        _uiState.value = _uiState.value.copy(hoverPreviewShowAllRatings = enabled)
+        persist()
+    }
+
     fun setAlwaysShowLandscapeClearlogo(enabled: Boolean) {
         ensureLoaded()
         if (_uiState.value.alwaysShowLandscapeClearlogo == enabled) return
@@ -223,6 +232,7 @@ object PosterCardStyleRepository {
             hoverPreviewTrailerSoundEnabled = _uiState.value.hoverPreviewTrailerSoundEnabled,
             hoverPreviewTrailerStartSeconds = _uiState.value.hoverPreviewTrailerStartSeconds,
             hoverPreviewTrailerInstant = _uiState.value.hoverPreviewTrailerInstant,
+            hoverPreviewShowAllRatings = _uiState.value.hoverPreviewShowAllRatings,
             homeHeroTrailerEnabled = _uiState.value.homeHeroTrailerEnabled,
             homeBackgroundMode = _uiState.value.homeBackgroundMode,
             animatedArtworkMode = _uiState.value.animatedArtworkMode,
@@ -265,6 +275,7 @@ object PosterCardStyleRepository {
                     stored.hoverPreviewTrailerStartSeconds,
                 ),
                 hoverPreviewTrailerInstant = stored.hoverPreviewTrailerInstant,
+                hoverPreviewShowAllRatings = stored.hoverPreviewShowAllRatings,
                 homeHeroTrailerEnabled = stored.homeHeroTrailerEnabled,
                 homeBackgroundMode = MetaScreenBackgroundMode.parse(stored.homeBackgroundMode)
                     ?: DefaultHomeBackgroundMode,
@@ -294,6 +305,7 @@ object PosterCardStyleRepository {
                     hoverPreviewTrailerSoundEnabled = _uiState.value.hoverPreviewTrailerSoundEnabled,
                     hoverPreviewTrailerStartSeconds = _uiState.value.hoverPreviewTrailerStartSeconds,
                     hoverPreviewTrailerInstant = _uiState.value.hoverPreviewTrailerInstant,
+                    hoverPreviewShowAllRatings = _uiState.value.hoverPreviewShowAllRatings,
                     homeHeroTrailerEnabled = _uiState.value.homeHeroTrailerEnabled,
                     homeBackgroundMode = MetaScreenBackgroundMode.persist(_uiState.value.homeBackgroundMode),
                     alwaysShowLandscapeClearlogo = _uiState.value.alwaysShowLandscapeClearlogo,

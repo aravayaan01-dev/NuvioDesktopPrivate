@@ -186,6 +186,7 @@ internal fun HomePosterHoverPreview(
                 trailerSoundEnabled = posterCardStyle.hoverPreviewTrailerSoundEnabled,
                 trailerStartSeconds = posterCardStyle.hoverPreviewTrailerStartSeconds,
                 trailerInstant = posterCardStyle.hoverPreviewTrailerInstant,
+                showAllRatings = posterCardStyle.hoverPreviewShowAllRatings,
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
@@ -216,6 +217,7 @@ private fun HomePosterHoverPreviewActiveHost(
     trailerSoundEnabled: Boolean,
     trailerStartSeconds: Int,
     trailerInstant: Boolean,
+    showAllRatings: Boolean,
     onClick: (() -> Unit)?,
     onLongClick: (() -> Unit)?,
 ) {
@@ -443,6 +445,7 @@ private fun HomePosterHoverPreviewActiveHost(
                     trailerPlaybackSource = trailerPlaybackSource,
                     mdbListRatings = mdbListRatings,
                     ratingOrder = mdbListSettings.ratingOrder,
+                    showAllRatings = showAllRatings,
                     modifier = Modifier
                         .platformTouchScroll()
                         .hoverable(previewInteractionSource)
@@ -473,6 +476,7 @@ private fun HomePosterPreviewCard(
     trailerPlaybackSource: TrailerPlaybackSource?,
     mdbListRatings: List<MetaExternalRating>,
     ratingOrder: List<String>,
+    showAllRatings: Boolean,
     modifier: Modifier,
     onClick: (() -> Unit)?,
     onLongClick: (() -> Unit)?,
@@ -636,9 +640,25 @@ private fun HomePosterPreviewCard(
                         )
                     }
                 }
+                if (!showAllRatings && mdbListRatings.isNotEmpty()) {
+                    if (baseMetaParts.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(3.5.dp)
+                                .clip(CircleShape)
+                                .background(tokens.colors.textSecondary.copy(alpha = 0.7f)),
+                        )
+                    }
+                    RatingsRow(
+                        ratings = mdbListRatings,
+                        maxItems = 3,
+                        order = ratingOrder,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
 
-            if (mdbListRatings.isNotEmpty()) {
+            if (showAllRatings && mdbListRatings.isNotEmpty()) {
                 RatingsRow(
                     ratings = mdbListRatings,
                     maxItems = Int.MAX_VALUE,

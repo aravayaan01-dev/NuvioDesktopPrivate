@@ -25,7 +25,10 @@ internal class MdbListNetworkEngine(
             method = HttpMethod.parse(request.method.name)
             header("Accept", "application/json")
             header("User-Agent", appUserAgent)
-            request.accessToken?.let { header("Authorization", "Bearer $it") }
+            val apiKey = request.accessToken?.takeIf { it.startsWith(MDBLIST_API_KEY_PREFIX) }
+            if (apiKey == null) {
+                request.accessToken?.let { header("Authorization", "Bearer $it") }
+            }
             if (request.method == MdbListHttpMethod.POST || request.method == MdbListHttpMethod.PUT) {
                 header("Content-Type", if (request.form == null) "application/json" else "application/x-www-form-urlencoded")
                 setBody(request.form?.toList()?.formUrlEncode() ?: request.body)
@@ -50,5 +53,9 @@ internal fun mdbListRequestUrl(configuration: MdbListConfiguration, request: Mdb
         parameters.clear()
         fragment = ""
         request.query.forEach { (key, value) -> parameters.append(key, value) }
+        val apiKey = request.accessToken?.takeIf { it.startsWith(MDBLIST_API_KEY_PREFIX) }?.removePrefix(MDBLIST_API_KEY_PREFIX)
+        if (!apiKey.isNullOrBlank() && parameters["apikey"] == null) {
+            parameters.append("apikey", apiKey)
+        }
     }.buildString()
 }

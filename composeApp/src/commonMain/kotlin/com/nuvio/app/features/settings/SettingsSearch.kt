@@ -528,6 +528,15 @@ internal fun settingsSearchEntries(
             section = hoverPreviewPage,
             category = generalCategory,
         )
+        addRow(
+            page = SettingsPage.HoverPreview,
+            key = "hover-preview-show-all-ratings",
+            title = "Show all ratings in hover preview",
+            description = "When on, shows all selected ratings on their own row. When off, shows only 3 ratings on the same line as type and year.",
+            pageLabel = hoverPreviewPage,
+            section = hoverPreviewPage,
+            category = generalCategory,
+        )
     }
 
     addPage(

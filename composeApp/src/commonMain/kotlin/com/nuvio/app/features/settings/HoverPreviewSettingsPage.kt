@@ -73,6 +73,15 @@ internal fun LazyListScope.hoverPreviewSettingsContent(
                     enabled = uiState.hoverPreviewEnabled,
                     delayMillis = uiState.hoverPreviewOpenDelayMillis,
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = "Show all ratings in hover preview",
+                    description = "When on, shows all selected ratings on their own row. When off, shows only 3 ratings on the same line as type and year.",
+                    checked = uiState.hoverPreviewShowAllRatings,
+                    enabled = uiState.hoverPreviewEnabled,
+                    isTablet = isTablet,
+                    onCheckedChange = PosterCardStyleRepository::setHoverPreviewShowAllRatings,
+                )
             }
         }
     }
