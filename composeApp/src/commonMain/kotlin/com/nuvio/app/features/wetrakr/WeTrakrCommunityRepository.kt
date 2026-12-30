@@ -58,17 +58,33 @@ internal object WeTrakrCommunityRepository {
         val response = runCatching {
             WeTrakrTracker.api.getOptionalAuth(
                 path = path,
-                query = listOf("page" to page.toString(), "limit" to "20", "sort" to "top"),
+                query = listOf("page" to page.toString(), "limit" to "50", "sort" to "top"),
             )
         }.getOrNull() ?: return emptyList()
         if (response.status != 200) return emptyList()
 
         val parsed = decodeComments(response.body)
+        val balanced = prioritizeOriginalWeTrakr(parsed)
         lock.withLock {
             if (commentsCache.size > 120) commentsCache.clear()
-            commentsCache[cacheKey] = parsed
+            commentsCache[cacheKey] = balanced
         }
-        return parsed
+        return balanced
+    }
+
+    private fun prioritizeOriginalWeTrakr(items: List<TraktCommentReview>): List<TraktCommentReview> {
+        if (items.size <= 1) return items
+        val native = items.filter { it.sourceOrigin.equals("wetrakr", ignoreCase = true) }
+        val imported = items.filterNot { it.sourceOrigin.equals("wetrakr", ignoreCase = true) }
+        if (native.isEmpty() || imported.isEmpty()) return items
+        val out = ArrayList<TraktCommentReview>(items.size)
+        var ni = 0
+        var ii = 0
+        while (ni < native.size || ii < imported.size) {
+            if (ni < native.size) out.add(native[ni++])
+            if (ii < imported.size) out.add(imported[ii++])
+        }
+        return out
     }
 
     suspend fun getCommunityRating(meta: MetaDetails): Double? {

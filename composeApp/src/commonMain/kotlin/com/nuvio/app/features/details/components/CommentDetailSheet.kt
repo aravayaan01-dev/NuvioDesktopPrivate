@@ -29,8 +29,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,8 +43,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.tracking.CommentTranslator
+import com.nuvio.app.features.tracking.CustomTrackingKeys
 import com.nuvio.app.features.trakt.CommentSource
 import com.nuvio.app.features.trakt.TraktCommentReview
 import com.nuvio.app.features.wetrakr.weTrakrSourceDisplayName
@@ -63,13 +69,25 @@ fun CommentDetailSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
     val uriHandler = LocalUriHandler.current
+    val translationLang by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.commentTranslationLang
+    }.collectAsStateWithLifecycle()
     val isSpoilerRevealed = rememberSaveable(comment.id) {
         mutableStateOf(!comment.hasSpoilerContent)
     }
     val isSpoilerHidden = comment.hasSpoilerContent && !isSpoilerRevealed.value
+    var translatedText by remember(comment.id, translationLang) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(comment.id) {
         scrollState.scrollTo(0)
+    }
+    LaunchedEffect(comment.id, translationLang, isSpoilerHidden) {
+        translatedText = if (translationLang.isNotBlank() && !isSpoilerHidden) {
+            CommentTranslator.translateIfNeeded(comment.id, comment.comment, translationLang)
+        } else {
+            null
+        }
     }
 
     NuvioModalBottomSheet(
@@ -182,7 +200,7 @@ fun CommentDetailSheet(
                     text = if (isSpoilerHidden) {
                         stringResource(Res.string.detail_comments_spoiler_hidden_sheet)
                     } else {
-                        comment.comment
+                        translatedText ?: comment.comment
                     },
                     style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 24.sp),
                     color = if (isSpoilerHidden) {

@@ -452,11 +452,16 @@ private fun TrackingCustomKeysSection(
         CustomTrackingKeys.ensureLoaded()
         CustomTrackingKeys.wetrakrCommentsEnabled
     }.collectAsStateWithLifecycle()
+    val commentTranslationLang by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.commentTranslationLang
+    }.collectAsStateWithLifecycle()
     val customTraktClientId by remember {
         CustomTrackingKeys.ensureLoaded()
         CustomTrackingKeys.customTraktClientId
     }.collectAsStateWithLifecycle()
     var showTraktKeyDialog by rememberSaveable { mutableStateOf(false) }
+    var showCommentTranslationDialog by rememberSaveable { mutableStateOf(false) }
 
     SettingsGroup(isTablet = isTablet) {
         SettingsSwitchRow(
@@ -478,11 +483,36 @@ private fun TrackingCustomKeysSection(
         )
         SettingsGroupDivider(isTablet = isTablet)
         TrackingPreferenceActionRow(
+            title = "Comment translation language",
+            description = "Auto-translate comments into your selected language, or choose None to keep the original text.",
+            value = CustomTrackingKeys.commentTranslationLabel(commentTranslationLang),
+            isTablet = isTablet,
+            onClick = { showCommentTranslationDialog = true },
+        )
+        SettingsGroupDivider(isTablet = isTablet)
+        TrackingPreferenceActionRow(
             title = "Trakt Client ID (1-slot multi-device)",
             description = "Paste your own Trakt Client ID so your Desktop, TV, and other devices share 1 connected app slot on Trakt. Leave blank for default.",
             value = desktopClientIdStatusLabel(customTraktClientId, TraktConfig.CLIENT_ID),
             isTablet = isTablet,
             onClick = { showTraktKeyDialog = true },
+        )
+    }
+
+    if (showCommentTranslationDialog) {
+        TrackingAdaptivePicker(
+            isTablet = isTablet,
+            title = "Comment translation language",
+            subtitle = "Translate comments into your chosen language. Choose None to keep comments in their original language.",
+            options = CustomTrackingKeys.COMMENT_TRANSLATION_LANGUAGES.map { (code, label) ->
+                TrackingPickerOption(value = code, title = label)
+            },
+            selectedValue = commentTranslationLang,
+            onSelected = { code ->
+                CustomTrackingKeys.setCommentTranslationLang(code)
+                showCommentTranslationDialog = false
+            },
+            onDismiss = { showCommentTranslationDialog = false },
         )
     }
 

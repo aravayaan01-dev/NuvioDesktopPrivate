@@ -19,6 +19,8 @@ internal expect object CustomTrackingKeysStorage {
     fun saveTmdbReviewsEnabled(enabled: Boolean)
     fun loadWetrakrCommentsEnabled(): Boolean?
     fun saveWetrakrCommentsEnabled(enabled: Boolean)
+    fun loadCommentTranslationLang(): String?
+    fun saveCommentTranslationLang(lang: String)
 }
 
 /**
@@ -46,6 +48,26 @@ internal object CustomTrackingKeys {
     private val _wetrakrCommentsEnabled = MutableStateFlow(true)
     val wetrakrCommentsEnabled: StateFlow<Boolean> = _wetrakrCommentsEnabled.asStateFlow()
 
+    private val _commentTranslationLang = MutableStateFlow("")
+    val commentTranslationLang: StateFlow<String> = _commentTranslationLang.asStateFlow()
+
+    val COMMENT_TRANSLATION_LANGUAGES: List<Pair<String, String>> = listOf(
+        "" to "None (original language)",
+        "en" to "English",
+        "hi" to "Hindi",
+        "es" to "Spanish",
+        "fr" to "French",
+        "de" to "German",
+        "it" to "Italian",
+        "pt" to "Portuguese",
+        "ja" to "Japanese",
+        "ko" to "Korean",
+        "zh" to "Chinese",
+        "ar" to "Arabic",
+        "ru" to "Russian",
+        "tr" to "Turkish",
+    )
+
     private var loaded = false
 
     fun ensureLoaded() {
@@ -63,6 +85,8 @@ internal object CustomTrackingKeys {
                 CustomTrackingKeysStorage.loadTmdbReviewsEnabled() ?: true
             _wetrakrCommentsEnabled.value =
                 CustomTrackingKeysStorage.loadWetrakrCommentsEnabled() ?: true
+            _commentTranslationLang.value =
+                CustomTrackingKeysStorage.loadCommentTranslationLang().orEmpty().trim()
         }
     }
 
@@ -113,4 +137,14 @@ internal object CustomTrackingKeys {
         runCatching { CustomTrackingKeysStorage.saveWetrakrCommentsEnabled(enabled) }
         _wetrakrCommentsEnabled.value = enabled
     }
+
+    fun setCommentTranslationLang(langCode: String) {
+        ensureLoaded()
+        val trimmed = langCode.trim().lowercase()
+        runCatching { CustomTrackingKeysStorage.saveCommentTranslationLang(trimmed) }
+        _commentTranslationLang.value = trimmed
+    }
+
+    fun commentTranslationLabel(code: String): String =
+        COMMENT_TRANSLATION_LANGUAGES.firstOrNull { it.first == code }?.second ?: "None (original language)"
 }

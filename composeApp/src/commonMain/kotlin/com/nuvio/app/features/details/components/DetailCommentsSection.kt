@@ -52,6 +52,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.nuvioHorizontalScrollBleed
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
 import com.nuvio.app.features.details.MetaVideo
+import com.nuvio.app.features.tracking.CommentTranslator
 import com.nuvio.app.features.tracking.CustomTrackingKeys
 import com.nuvio.app.features.trakt.CommentSource
 import com.nuvio.app.features.trakt.TraktCommentReview
@@ -87,6 +88,10 @@ fun DetailCommentsSection(
     onEpisodeSelected: (MetaVideo) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
+    val translationLang by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.commentTranslationLang
+    }.collectAsStateWithLifecycle()
 
     LaunchedEffect(listState, comments.size, canLoadMore, isLoadingMore, isLoading, error) {
         if (isLoading || !error.isNullOrBlank()) return@LaunchedEffect
@@ -174,6 +179,7 @@ fun DetailCommentsSection(
                         val review = keyedReview.value
                         CommentCard(
                             review = review,
+                            translationLang = translationLang,
                             onClick = { onCommentClick(review) },
                         )
                     }
@@ -354,15 +360,24 @@ private fun CommentModePill(
 @Composable
 private fun CommentCard(
     review: TraktCommentReview,
+    translationLang: String = "",
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isAmoled = colorScheme.background == Color.Black && colorScheme.surface == Color(0xFF050505)
+    var translatedText by remember(review.id, translationLang) { mutableStateOf<String?>(null) }
+    LaunchedEffect(review.id, translationLang, review.hasSpoilerContent) {
+        translatedText = if (translationLang.isNotBlank() && !review.hasSpoilerContent) {
+            CommentTranslator.translateIfNeeded(review.id, review.comment, translationLang)
+        } else {
+            null
+        }
+    }
     val bodyText = if (review.hasSpoilerContent) {
         stringResource(Res.string.detail_comments_spoiler_card)
     } else {
-        review.comment
+        translatedText ?: review.comment
     }
 
     BoxWithConstraints {

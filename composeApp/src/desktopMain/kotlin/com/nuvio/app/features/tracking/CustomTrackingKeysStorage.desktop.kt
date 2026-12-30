@@ -9,6 +9,7 @@ private const val customSimklClientIdKey = "custom_simkl_client_id"
 private const val includeNuvioLibraryKey = "include_nuvio_library_with_tracker"
 private const val tmdbReviewsEnabledKey = "tmdb_reviews_enabled"
 private const val wetrakrCommentsEnabledKey = "wetrakr_comments_enabled"
+private const val commentTranslationLangKey = "comment_translation_lang"
 
 internal actual object CustomTrackingKeysStorage {
     private val store = DesktopStorage.store(trackingKeysStoreName)
@@ -53,5 +54,12 @@ internal actual object CustomTrackingKeysStorage {
 
     actual fun saveWetrakrCommentsEnabled(enabled: Boolean) {
         store.putBoolean(wetrakrCommentsEnabledKey, enabled)
+    }
+
+    actual fun loadCommentTranslationLang(): String? =
+        store.getString(commentTranslationLangKey)
+
+    actual fun saveCommentTranslationLang(lang: String) {
+        store.putString(commentTranslationLangKey, lang.trim().ifBlank { null })
     }
 }

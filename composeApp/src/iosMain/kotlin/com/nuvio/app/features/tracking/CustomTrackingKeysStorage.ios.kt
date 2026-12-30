@@ -13,4 +13,6 @@ internal actual object CustomTrackingKeysStorage {
     actual fun saveTmdbReviewsEnabled(enabled: Boolean) = Unit
     actual fun loadWetrakrCommentsEnabled(): Boolean? = null
     actual fun saveWetrakrCommentsEnabled(enabled: Boolean) = Unit
+    actual fun loadCommentTranslationLang(): String? = null
+    actual fun saveCommentTranslationLang(lang: String) = Unit
 }
