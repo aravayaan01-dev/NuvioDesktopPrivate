@@ -3,6 +3,8 @@ package com.nuvio.app.features.mdblist
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.MetaExternalRating
 import com.nuvio.app.features.wetrakr.WeTrakrCommunityRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 object MdbListMetadataService {
     const val PROVIDER_IMDB = "imdb"
@@ -45,39 +47,47 @@ object MdbListMetadataService {
         meta: MetaDetails,
         fallbackItemId: String,
         settings: MdbListSettings,
-    ): MetaDetails {
-        val weTrakrRating = if (settings.enabled && settings.useWeTrakr) {
-            runCatching { WeTrakrCommunityRepository.getCommunityRating(meta) }.getOrNull()
-                ?.let { MetaExternalRating(source = PROVIDER_WETRAKR, value = it) }
+    ): MetaDetails = coroutineScope {
+        val wetrakrDeferred = if (settings.enabled && settings.useWeTrakr) {
+            async {
+                runCatching { WeTrakrCommunityRepository.getCommunityRating(meta) }.getOrNull()
+                    ?.let { MetaExternalRating(source = PROVIDER_WETRAKR, value = it) }
+            }
         } else {
             null
         }
 
-        if (!shouldFetchForMeta(meta, fallbackItemId, settings)) {
-            return meta.copy(externalRatings = listOfNotNull(weTrakrRating))
+        val credential = if (shouldFetchForMeta(meta, fallbackItemId, settings)) settings.credential else null
+        val imdbId = if (credential != null) {
+            extractImdbId(meta.id)
+                ?: extractImdbId(fallbackItemId)
+                ?: extractImdbId(meta.imdbId)
+        } else {
+            null
         }
-        val credential = settings.credential ?: return meta.copy(externalRatings = listOfNotNull(weTrakrRating))
+        val mdbDeferred = if (credential != null && imdbId != null) {
+            val mediaType = toMdbListMediaType(meta.type)
+            val enabledProviders = settings.enabledMdbListApiProviders()
+            async {
+                repository.getRatings(
+                    imdbId = imdbId,
+                    mediaType = mediaType,
+                    credential = credential,
+                    providers = enabledProviders,
+                )
+            }
+        } else {
+            null
+        }
 
-        val imdbId = extractImdbId(meta.id)
-            ?: extractImdbId(fallbackItemId)
-            ?: extractImdbId(meta.imdbId)
-            ?: return meta.copy(externalRatings = listOfNotNull(weTrakrRating))
-        val mediaType = toMdbListMediaType(meta.type)
-        val enabledProviders = settings.enabledMdbListApiProviders()
-
-        val ratings = repository.getRatings(
-            imdbId = imdbId,
-            mediaType = mediaType,
-            credential = credential,
-            providers = enabledProviders,
-        )
-
+        val ratings = mdbDeferred?.await().orEmpty()
+        val weTrakrRating = wetrakrDeferred?.await()
         val merged = if (weTrakrRating != null && ratings.none { it.source == PROVIDER_WETRAKR }) {
             ratings + weTrakrRating
         } else {
             ratings
         }
-        return meta.copy(externalRatings = merged)
+        meta.copy(externalRatings = merged)
     }
 
     fun clearCache() {

@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -231,9 +232,10 @@ fun CommentDetailSheet(
                 ) {
                     comment.rating?.let { rating ->
                         Text(
-                            text = stringResource(Res.string.detail_comments_badge_rating, rating),
+                            text = "★ ${stringResource(Res.string.detail_comments_badge_rating, rating)}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFF5C518),
                         )
                     }
                     if (comment.source == CommentSource.TRAKT || comment.source == CommentSource.WETRAKR) {

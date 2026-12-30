@@ -16,7 +16,7 @@ import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
 private const val COMMENTS_SORT = "likes"
-private const val COMMENTS_LIMIT = 100
+private const val COMMENTS_LIMIT = 20
 private const val COMMENTS_CACHE_TTL_MS = 10 * 60_000L
 private val INLINE_SPOILER_REGEX = Regex(
     "(?is)\\[spoiler\\].*?\\[/spoiler\\]"
@@ -87,14 +87,14 @@ object TraktCommentsRepository {
         val tmdbReviews = tmdbDeferred?.await().orEmpty()
         val wetrakrComments = wetrakrDeferred?.await().orEmpty()
         val traktPage = traktResult.getOrNull()
-        val extras = interleaveTwo(wetrakrComments, tmdbReviews, firstStep = 2)
+        val extras = interleaveTwo(wetrakrComments, tmdbReviews, firstStep = 1)
         if (traktPage == null) {
             val filteredWeTrakr = if (directTraktEnabled) {
                 wetrakrComments.filterNot { it.sourceOrigin.equals("trakt", ignoreCase = true) }
             } else {
                 wetrakrComments
             }
-            val fallbackExtras = interleaveTwo(filteredWeTrakr, tmdbReviews, firstStep = 2)
+            val fallbackExtras = interleaveTwo(filteredWeTrakr, tmdbReviews, firstStep = 1)
             if (fallbackExtras.isNotEmpty()) {
                 return@coroutineScope TraktCommentsPage(
                     items = fallbackExtras,
@@ -131,7 +131,7 @@ object TraktCommentsRepository {
     private fun interleaveTwo(
         first: List<TraktCommentReview>,
         second: List<TraktCommentReview>,
-        firstStep: Int = 2,
+        firstStep: Int = 1,
     ): List<TraktCommentReview> {
         if (first.isEmpty()) return second
         if (second.isEmpty()) return first
@@ -167,9 +167,9 @@ object TraktCommentsRepository {
         var wi = 0
         var mi = 0
         while (ti < traktItems.size || wi < uniqueWeTrakr.size || mi < tmdbItems.size) {
-            if (ti < traktItems.size) out.add(traktItems[ti++])
             if (wi < uniqueWeTrakr.size) out.add(uniqueWeTrakr[wi++])
             if (mi < tmdbItems.size) out.add(tmdbItems[mi++])
+            if (ti < traktItems.size) out.add(traktItems[ti++])
         }
         return out
     }

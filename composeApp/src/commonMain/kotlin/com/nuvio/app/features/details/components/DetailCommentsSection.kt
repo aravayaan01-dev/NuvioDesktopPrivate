@@ -438,9 +438,10 @@ private fun CommentCard(
                     ) {
                         review.rating?.let { rating ->
                             Text(
-                                text = stringResource(Res.string.detail_comments_badge_rating, rating),
+                                text = "★ ${stringResource(Res.string.detail_comments_badge_rating, rating)}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF5C518),
                                 maxLines = 1,
                             )
                         }

@@ -3,6 +3,7 @@ package com.nuvio.app.features.wetrakr
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.trakt.CommentSource
 import com.nuvio.app.features.trakt.TraktCommentReview
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
@@ -25,6 +26,7 @@ private const val WETRAKR_COMMENT_ID_OFFSET = 8_000_000_000_000L
 
 internal object WeTrakrCommunityRepository {
     private val lock = Mutex()
+    private val inFlightMediaLookups = mutableMapOf<String, CompletableDeferred<Long?>>()
     private val mediaIds = mutableMapOf<String, Long>()
     private val episodeIds = mutableMapOf<String, Long>()
     private val commentsCache = mutableMapOf<String, List<TraktCommentReview>>()
@@ -58,7 +60,7 @@ internal object WeTrakrCommunityRepository {
         val response = runCatching {
             WeTrakrTracker.api.getOptionalAuth(
                 path = path,
-                query = listOf("page" to page.toString(), "limit" to "50", "sort" to "top"),
+                query = listOf("page" to page.toString(), "limit" to "100", "sort" to "top"),
             )
         }.getOrNull() ?: return emptyList()
         if (response.status != 200) return emptyList()
@@ -109,7 +111,7 @@ internal object WeTrakrCommunityRepository {
         }.getOrNull()
 
         lock.withLock {
-            if (ratingsCache.size > 120) ratingsCache.clear()
+            if (ratingsCache.size > 500) ratingsCache.clear()
             ratingsCache[cacheKey] = rating ?: -1.0
         }
         return rating
@@ -121,23 +123,44 @@ internal object WeTrakrCommunityRepository {
         val lookup = imdb?.let { "imdb" to it } ?: tmdb?.let { "tmdb" to it.toString() } ?: return null
         val type = if (isShow) "show" else "movie"
         val key = "$type|${lookup.first}|${lookup.second}"
-        lock.withLock { mediaIds[key] }?.let { return it }
+        val (deferred, isOwner) = lock.withLock {
+            mediaIds[key]?.let { return it }
+            val existing = inFlightMediaLookups[key]
+            if (existing != null) existing to false
+            else CompletableDeferred<Long?>().also { inFlightMediaLookups[key] = it } to true
+        }
+        if (!isOwner) return deferred.await()
 
-        val response = runCatching {
-            WeTrakrTracker.api.getOptionalAuth(
-                path = "/media/external/${lookup.first}/${lookup.second}",
-                query = listOf("type" to type),
-            )
-        }.getOrNull() ?: return null
-        if (response.status != 200) return null
-        val id = ((response.json() as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0L }
-        if (id != null) {
+        try {
+            val response = runCatching {
+                WeTrakrTracker.api.getOptionalAuth(
+                    path = "/media/external/${lookup.first}/${lookup.second}",
+                    query = listOf("type" to type),
+                )
+            }.getOrNull()
+            val id = if (response != null && response.status == 200) {
+                ((response.json() as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0L }
+            } else {
+                null
+            }
+            if (id != null) {
+                lock.withLock {
+                    if (mediaIds.size > 500) mediaIds.clear()
+                    mediaIds[key] = id
+                }
+            }
+            deferred.complete(id)
+            return id
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            throw t
+        } finally {
             lock.withLock {
-                if (mediaIds.size > 120) mediaIds.clear()
-                mediaIds[key] = id
+                if (inFlightMediaLookups[key] === deferred) {
+                    inFlightMediaLookups.remove(key)
+                }
             }
         }
-        return id
     }
 
     private suspend fun resolveEpisodeId(showId: Long, season: Int, episode: Int): Long? {
