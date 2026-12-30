@@ -1,9 +1,9 @@
 name: Build Private Nuvio Desktop (macOS)
 
 on:
-  push:
-    branches:
-      - Dev
+  release:
+    types:
+      - published
   workflow_dispatch:
     inputs:
       arch:
@@ -31,6 +31,7 @@ concurrency:
 jobs:
   metadata:
     name: Read version metadata
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
@@ -63,8 +64,8 @@ jobs:
   macos_arm64:
     name: Build macOS Apple Silicon (arm64) DMG
     needs: metadata
-    if: github.event_name == 'push' || inputs.arch == 'arm64' || inputs.arch == 'all'
-    runs-on: macos-15
+    if: (github.event_name == 'release' && github.event.release.prerelease == false) || (github.event_name == 'workflow_dispatch' && (inputs.arch == 'arm64' || inputs.arch == 'all'))
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       MACOS_ARCH: arm64
