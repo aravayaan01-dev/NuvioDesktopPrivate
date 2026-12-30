@@ -69,16 +69,31 @@ object TraktCommentsRepository {
             } else {
                 null
             }
-        val traktResult = runCatching {
-            getTraktCommentsPageInternal(meta, page, forceRefresh, season, episode)
+        TraktCommentsSettings.ensureLoaded()
+        val hasAuthorized = TraktAuthRepository.authorizedHeaders() != null
+        val directTraktEnabled = if (hasAuthorized) {
+            TraktCommentsSettings.enabled.value
+        } else {
+            CustomTrackingKeys.publicTraktCommentsEnabled.value &&
+                TraktAuthRepository.publicReadHeaders() != null
+        }
+        val traktResult: Result<TraktCommentsPage?> = if (directTraktEnabled) {
+            runCatching {
+                getTraktCommentsPageInternal(meta, page, forceRefresh, season, episode)
+            }
+        } else {
+            Result.success(null)
         }
         val tmdbReviews = tmdbDeferred?.await().orEmpty()
         val wetrakrComments = wetrakrDeferred?.await().orEmpty()
         val traktPage = traktResult.getOrNull()
         val extras = interleaveTwo(wetrakrComments, tmdbReviews, firstStep = 2)
-        val traktEnabled = CustomTrackingKeys.publicTraktCommentsEnabled.value
         if (traktPage == null) {
-            val filteredWeTrakr = if (traktEnabled) wetrakrComments.filterNot { it.sourceOrigin.equals("trakt", ignoreCase = true) } else wetrakrComments
+            val filteredWeTrakr = if (directTraktEnabled) {
+                wetrakrComments.filterNot { it.sourceOrigin.equals("trakt", ignoreCase = true) }
+            } else {
+                wetrakrComments
+            }
             val fallbackExtras = interleaveTwo(filteredWeTrakr, tmdbReviews, firstStep = 2)
             if (fallbackExtras.isNotEmpty()) {
                 return@coroutineScope TraktCommentsPage(
@@ -88,11 +103,23 @@ object TraktCommentsRepository {
                     itemCount = fallbackExtras.size,
                 )
             }
+            if (!directTraktEnabled) {
+                return@coroutineScope TraktCommentsPage(
+                    items = emptyList(),
+                    currentPage = page,
+                    pageCount = page,
+                    itemCount = 0,
+                )
+            }
             throw traktResult.exceptionOrNull() ?: IllegalStateException("Failed to load comments")
         }
         if (extras.isEmpty()) return@coroutineScope traktPage
-        val skipWeTrakrTraktOrigin = traktEnabled || traktPage.items.isNotEmpty()
-        val merged = interleaveComments(traktPage.items, wetrakrComments, tmdbReviews, skipWeTrakrTraktOrigin = skipWeTrakrTraktOrigin)
+        val merged = interleaveComments(
+            traktPage.items,
+            wetrakrComments,
+            tmdbReviews,
+            skipWeTrakrTraktOrigin = directTraktEnabled,
+        )
         TraktCommentsPage(
             items = merged,
             currentPage = traktPage.currentPage,
@@ -293,7 +320,10 @@ object TraktCommentsRepository {
     }
 
     private suspend fun commentsHeaders(): Map<String, String>? {
-        TraktAuthRepository.authorizedHeaders()?.let { return it }
+        TraktCommentsSettings.ensureLoaded()
+        TraktAuthRepository.authorizedHeaders()?.let {
+            return if (TraktCommentsSettings.enabled.value) it else null
+        }
         CustomTrackingKeys.ensureLoaded()
         if (!CustomTrackingKeys.publicTraktCommentsEnabled.value) return null
         return TraktAuthRepository.publicReadHeaders()
