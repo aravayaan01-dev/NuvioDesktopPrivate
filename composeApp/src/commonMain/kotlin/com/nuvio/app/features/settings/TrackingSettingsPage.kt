@@ -32,6 +32,7 @@ import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.library.LibrarySourceMode
 import com.nuvio.app.features.mdblist.MdbListTracker
+import com.nuvio.app.features.wetrakr.WeTrakrTracker
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.simkl.SimklAnimeIdPreference
 import com.nuvio.app.features.simkl.SimklAuthRepository
@@ -121,6 +122,9 @@ import nuvio.composeapp.generated.resources.settings_mdblist_library_lists_summa
 import nuvio.composeapp.generated.resources.settings_trakt_comments
 import nuvio.composeapp.generated.resources.settings_trakt_comments_description
 import nuvio.composeapp.generated.resources.tracking_source_simkl
+import nuvio.composeapp.generated.resources.tracking_source_wetrakr
+import nuvio.composeapp.generated.resources.settings_wetrakr_library_description
+import nuvio.composeapp.generated.resources.settings_wetrakr_progress_description
 import nuvio.composeapp.generated.resources.tracking_watch_progress_dialog_subtitle
 import nuvio.composeapp.generated.resources.trakt_all_history
 import nuvio.composeapp.generated.resources.trakt_continue_watching_subtitle
@@ -263,6 +267,7 @@ private fun TrackingDataSources(
         WatchProgressSourceCoordinator.uiState
     }.collectAsStateWithLifecycle()
     val mdblistConnected by remember { MdbListTracker.ensureLoaded(); MdbListTracker.isAuthenticated }.collectAsStateWithLifecycle()
+    val wetrakrConnected by remember { WeTrakrTracker.ensureLoaded(); WeTrakrTracker.isAuthenticated }.collectAsStateWithLifecycle()
     val includeNuvioLibraryWithTracker by remember {
         CustomTrackingKeys.ensureLoaded()
         CustomTrackingKeys.includeNuvioLibraryWithTracker
@@ -271,6 +276,7 @@ private fun TrackingDataSources(
         if (traktConnected) add(TrackingProviderId.TRAKT)
         if (simklConnected) add(TrackingProviderId.SIMKL)
         if (mdblistConnected) add(TrackingProviderId.MDBLIST)
+        if (wetrakrConnected) add(TrackingProviderId.WETRAKR)
     }
     val effectiveLibrarySource = effectiveLibrarySourceMode(settingsUiState.librarySourceMode) { provider ->
         provider in connectedProviders
@@ -334,10 +340,11 @@ private fun TrackingDataSources(
                 },
             )
         }
-        if (traktConnected || simklConnected) {
+        if (traktConnected || simklConnected || wetrakrConnected) {
             val effectiveRecommendationsSource = effectiveTrackingRecommendationsSource(
                 source = settingsUiState.moreLikeThisSource,
                 traktConnected = traktConnected,
+                wetrakrConnected = wetrakrConnected,
             )
             val recommendationsFallback = if (effectiveRecommendationsSource != settingsUiState.moreLikeThisSource) {
                 stringResource(
@@ -358,7 +365,7 @@ private fun TrackingDataSources(
                 onClick = { activePickerName = TrackingDataPicker.MORE_LIKE_THIS.name },
             )
         }
-        if (traktConnected || simklConnected || mdblistConnected) {
+        if (traktConnected || simklConnected || mdblistConnected || wetrakrConnected) {
             val effectiveRatingSource = settingsUiState.ratingSource?.takeIf { it in connectedProviders }
             val ratingsFallback = settingsUiState.ratingSource?.takeIf { effectiveRatingSource == null }?.let { source ->
                 stringResource(
@@ -389,7 +396,7 @@ private fun TrackingDataSources(
             } else {
                 DesktopLibrarySourceChoice(effectiveLibrarySource, includeNuvioLibraryWithTracker)
             },
-            options = librarySourceChoiceOptions(traktConnected, simklConnected, mdblistConnected),
+            options = librarySourceChoiceOptions(traktConnected, simklConnected, mdblistConnected, wetrakrConnected),
             onSelected = { choice ->
                 TrackingSettingsRepository.setLibrarySourceMode(choice.mode)
                 CustomTrackingKeys.setIncludeNuvioLibraryWithTracker(choice.includeNuvioLibrary)
@@ -401,7 +408,7 @@ private fun TrackingDataSources(
             title = stringResource(Res.string.trakt_watch_progress_dialog_title),
             subtitle = stringResource(Res.string.tracking_watch_progress_dialog_subtitle),
             selectedValue = effectiveProgressSource,
-            options = watchProgressSourceOptions(traktConnected, simklConnected, mdblistConnected),
+            options = watchProgressSourceOptions(traktConnected, simklConnected, mdblistConnected, wetrakrConnected),
             onSelected = { source ->
                 scope.launch {
                     WatchProgressSourceCoordinator.selectSource(
@@ -419,8 +426,9 @@ private fun TrackingDataSources(
             selectedValue = effectiveTrackingRecommendationsSource(
                 source = settingsUiState.moreLikeThisSource,
                 traktConnected = traktConnected,
+                wetrakrConnected = wetrakrConnected,
             ),
-            options = recommendationsSourceOptions(traktConnected),
+            options = recommendationsSourceOptions(traktConnected, wetrakrConnected),
             onSelected = TrackingSettingsRepository::setMoreLikeThisSource,
             onDismiss = { activePickerName = null },
         )
@@ -429,7 +437,7 @@ private fun TrackingDataSources(
             title = stringResource(Res.string.settings_tracking_ratings),
             subtitle = stringResource(Res.string.settings_tracking_ratings_picker_subtitle),
             selectedValue = settingsUiState.ratingSource?.takeIf { it in connectedProviders },
-            options = ratingSourceOptions(traktConnected, simklConnected, mdblistConnected),
+            options = ratingSourceOptions(traktConnected, simklConnected, mdblistConnected, wetrakrConnected),
             onSelected = TrackingRatings::setSource,
             onDismiss = { activePickerName = null },
         )
@@ -701,6 +709,7 @@ private fun librarySourceChoiceOptions(
     traktConnected: Boolean,
     simklConnected: Boolean,
     mdblistConnected: Boolean,
+    wetrakrConnected: Boolean = false,
 ): List<TrackingPickerOption<DesktopLibrarySourceChoice>> {
     val nuvioLabel = stringResource(Res.string.trakt_library_source_nuvio)
     val traktAvailable = isTrackingBrandAvailable(TrackingBrand.TRAKT, traktConnected, simklConnected)
@@ -767,6 +776,24 @@ private fun librarySourceChoiceOptions(
                 unavailableReason = trackingUnavailableReason(TrackingBrand.MDBLIST, mdblistConnected),
             ),
         )
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.WETRAKR, includeNuvioLibrary = true),
+                title = "$nuvioLabel + ${stringResource(Res.string.tracking_source_wetrakr)}",
+                description = "Show both your Nuvio Library and WeTrakr lists together.",
+                enabled = wetrakrConnected,
+                unavailableReason = trackingUnavailableReason(TrackingBrand.WETRAKR, wetrakrConnected),
+            ),
+        )
+        add(
+            TrackingPickerOption(
+                value = DesktopLibrarySourceChoice(LibrarySourceMode.WETRAKR, includeNuvioLibrary = false),
+                title = stringResource(Res.string.tracking_source_wetrakr),
+                description = stringResource(Res.string.settings_wetrakr_library_description),
+                enabled = wetrakrConnected,
+                unavailableReason = trackingUnavailableReason(TrackingBrand.WETRAKR, wetrakrConnected),
+            ),
+        )
     }
 }
 
@@ -775,6 +802,7 @@ private fun librarySourceOptions(
     traktConnected: Boolean,
     simklConnected: Boolean,
     mdblistConnected: Boolean,
+    wetrakrConnected: Boolean = false,
 ): List<TrackingPickerOption<LibrarySourceMode>> {
     val traktAvailable = isTrackingBrandAvailable(TrackingBrand.TRAKT, traktConnected, simklConnected)
     val simklAvailable = isTrackingBrandAvailable(TrackingBrand.SIMKL, traktConnected, simklConnected)
@@ -805,6 +833,13 @@ private fun librarySourceOptions(
             enabled = mdblistConnected,
             unavailableReason = trackingUnavailableReason(TrackingBrand.MDBLIST, mdblistConnected),
         ),
+        TrackingPickerOption(
+            value = LibrarySourceMode.WETRAKR,
+            title = stringResource(Res.string.tracking_source_wetrakr),
+            description = stringResource(Res.string.settings_wetrakr_library_description),
+            enabled = wetrakrConnected,
+            unavailableReason = trackingUnavailableReason(TrackingBrand.WETRAKR, wetrakrConnected),
+        ),
     )
 }
 
@@ -813,6 +848,7 @@ private fun watchProgressSourceOptions(
     traktConnected: Boolean,
     simklConnected: Boolean,
     mdblistConnected: Boolean,
+    wetrakrConnected: Boolean = false,
 ): List<TrackingPickerOption<WatchProgressSource>> {
     val traktAvailable = isTrackingBrandAvailable(TrackingBrand.TRAKT, traktConnected, simklConnected)
     val simklAvailable = isTrackingBrandAvailable(TrackingBrand.SIMKL, traktConnected, simklConnected)
@@ -843,6 +879,13 @@ private fun watchProgressSourceOptions(
             enabled = mdblistConnected,
             unavailableReason = trackingUnavailableReason(TrackingBrand.MDBLIST, mdblistConnected),
         ),
+        TrackingPickerOption(
+            value = WatchProgressSource.WETRAKR,
+            title = stringResource(Res.string.tracking_source_wetrakr),
+            description = stringResource(Res.string.settings_wetrakr_progress_description),
+            enabled = wetrakrConnected,
+            unavailableReason = trackingUnavailableReason(TrackingBrand.WETRAKR, wetrakrConnected),
+        ),
     )
 }
 
@@ -859,6 +902,7 @@ private fun continueWatchingOptions(): List<TrackingPickerOption<Int>> =
 @Composable
 private fun recommendationsSourceOptions(
     traktConnected: Boolean,
+    wetrakrConnected: Boolean = false,
 ): List<TrackingPickerOption<MoreLikeThisSourcePreference>> {
     val traktAvailable = isTrackingBrandAvailable(TrackingBrand.TRAKT, traktConnected, simklConnected = false)
     val simklConnected = com.nuvio.app.features.simkl.SimklAuthRepository.let {
@@ -891,6 +935,19 @@ private fun recommendationsSourceOptions(
             enabled = simklConnected,
             unavailableReason = if (!simklConnected) stringResource(Res.string.settings_tracking_connect_first, "Simkl") else null,
         ),
+        TrackingPickerOption(
+            value = MoreLikeThisSourcePreference.WETRAKR,
+            title = "WeTrakr",
+            description = "Use WeTrakr recommendations on Details pages.",
+            enabled = wetrakrConnected,
+            unavailableReason = trackingUnavailableReason(TrackingBrand.WETRAKR, wetrakrConnected),
+        ),
+        TrackingPickerOption(
+            value = MoreLikeThisSourcePreference.WETRAKR_THEN_TMDB,
+            title = "WeTrakr (fallback to TMDB)",
+            description = "Use WeTrakr recommendations first; automatically fall back to TMDB if unavailable or empty.",
+            enabled = true,
+        ),
     )
 }
 
@@ -899,6 +956,7 @@ private fun ratingSourceOptions(
     traktConnected: Boolean,
     simklConnected: Boolean,
     mdblistConnected: Boolean,
+    wetrakrConnected: Boolean = false,
 ): List<TrackingPickerOption<TrackingProviderId?>> = listOf(
     TrackingPickerOption(
         value = null,
@@ -926,6 +984,13 @@ private fun ratingSourceOptions(
         enabled = mdblistConnected,
         unavailableReason = trackingUnavailableReason(TrackingBrand.MDBLIST, mdblistConnected),
     ),
+    TrackingPickerOption(
+        value = TrackingProviderId.WETRAKR,
+        title = ratingSourceLabel(TrackingProviderId.WETRAKR),
+        description = "Rate movies, shows, and episodes using your WeTrakr account.",
+        enabled = wetrakrConnected,
+        unavailableReason = trackingUnavailableReason(TrackingBrand.WETRAKR, wetrakrConnected),
+    ),
 )
 
 @Composable
@@ -948,6 +1013,7 @@ private fun librarySourceModeLabel(source: LibrarySourceMode): String = when (so
     LibrarySourceMode.LOCAL -> stringResource(Res.string.trakt_library_source_nuvio)
     LibrarySourceMode.SIMKL -> stringResource(Res.string.tracking_source_simkl)
     LibrarySourceMode.MDBLIST -> stringResource(Res.string.tracking_source_mdblist)
+    LibrarySourceMode.WETRAKR -> stringResource(Res.string.tracking_source_wetrakr)
 }
 
 @Composable
@@ -956,6 +1022,7 @@ private fun watchProgressSourceLabel(source: WatchProgressSource): String = when
     WatchProgressSource.NUVIO_SYNC -> stringResource(Res.string.trakt_watch_progress_source_nuvio)
     WatchProgressSource.SIMKL -> stringResource(Res.string.tracking_source_simkl)
     WatchProgressSource.MDBLIST -> stringResource(Res.string.tracking_source_mdblist)
+    WatchProgressSource.WETRAKR -> stringResource(Res.string.tracking_source_wetrakr)
 }
 
 @Composable
@@ -964,6 +1031,8 @@ private fun moreLikeThisSourceLabel(source: MoreLikeThisSourcePreference): Strin
     MoreLikeThisSourcePreference.TRAKT_THEN_TMDB -> "Trakt (fallback to TMDB)"
     MoreLikeThisSourcePreference.TMDB -> stringResource(Res.string.trakt_more_like_this_source_tmdb)
     MoreLikeThisSourcePreference.SIMKL -> stringResource(Res.string.trakt_more_like_this_source_simkl)
+    MoreLikeThisSourcePreference.WETRAKR -> "WeTrakr"
+    MoreLikeThisSourcePreference.WETRAKR_THEN_TMDB -> "WeTrakr (fallback to TMDB)"
 }
 
 @Composable
@@ -979,8 +1048,12 @@ private fun continueWatchingDaysCapLabel(daysCap: Int): String {
 internal fun effectiveTrackingRecommendationsSource(
     source: MoreLikeThisSourcePreference,
     traktConnected: Boolean,
+    wetrakrConnected: Boolean = false,
 ): MoreLikeThisSourcePreference {
     if (source == MoreLikeThisSourcePreference.TRAKT && !traktConnected) {
+        return MoreLikeThisSourcePreference.TMDB
+    }
+    if (source == MoreLikeThisSourcePreference.WETRAKR && !wetrakrConnected) {
         return MoreLikeThisSourcePreference.TMDB
     }
     if (source == MoreLikeThisSourcePreference.SIMKL) {

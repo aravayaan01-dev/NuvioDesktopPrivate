@@ -49,7 +49,9 @@ enum class MoreLikeThisSourcePreference {
     TRAKT,
     TRAKT_THEN_TMDB,
     TMDB,
-    SIMKL;
+    SIMKL,
+    WETRAKR,
+    WETRAKR_THEN_TMDB;
 
     companion object {
         fun fromStorage(value: String?): MoreLikeThisSourcePreference =

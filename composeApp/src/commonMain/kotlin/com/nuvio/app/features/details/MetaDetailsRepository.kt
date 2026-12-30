@@ -477,6 +477,31 @@ object MetaDetailsRepository {
             )
         }
 
+        // WeTrakr source (optional fallback to TMDB)
+        if (
+            (trackingSettings.moreLikeThisSource == MoreLikeThisSourcePreference.WETRAKR ||
+                trackingSettings.moreLikeThisSource == MoreLikeThisSourcePreference.WETRAKR_THEN_TMDB) &&
+            com.nuvio.app.features.wetrakr.WeTrakrRelatedRepository.isAvailable() &&
+            supportsMoreLikeThis(meta, fallbackItemType)
+        ) {
+            val items = runCatching {
+                com.nuvio.app.features.wetrakr.WeTrakrRelatedRepository.getRelated(
+                    meta = meta,
+                    fallbackItemId = fallbackItemId,
+                    fallbackItemType = fallbackItemType,
+                )
+            }.onFailure { error ->
+                log.w { "Failed to load WeTrakr related titles for ${meta.id}: ${error.message}" }
+            }.getOrDefault(emptyList())
+
+            if (items.isNotEmpty() || trackingSettings.moreLikeThisSource == MoreLikeThisSourcePreference.WETRAKR) {
+                return meta.copy(
+                    moreLikeThis = items,
+                    moreLikeThisSource = MoreLikeThisSource.TRAKT.takeIf { items.isNotEmpty() },
+                )
+            }
+        }
+
         // Trakt source
         val shouldUseTrakt = shouldUseTraktMoreLikeThis(
             isAuthenticated = isTraktAuthenticated,
