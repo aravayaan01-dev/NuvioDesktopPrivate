@@ -34,7 +34,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +44,7 @@ import com.nuvio.app.core.ui.NuvioModalBottomSheet
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.trakt.CommentSource
 import com.nuvio.app.features.trakt.TraktCommentReview
+import com.nuvio.app.features.wetrakr.weTrakrSourceDisplayName
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -59,6 +62,7 @@ fun CommentDetailSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scrollState = rememberScrollState()
+    val uriHandler = LocalUriHandler.current
     val isSpoilerRevealed = rememberSaveable(comment.id) {
         mutableStateOf(!comment.hasSpoilerContent)
     }
@@ -160,7 +164,7 @@ fun CommentDetailSheet(
                 }
             }
 
-            if (comment.review) {
+            if (comment.review && comment.source != CommentSource.TMDB) {
                 Spacer(modifier = Modifier.height(12.dp))
                 CommentDetailChip(text = stringResource(Res.string.detail_comments_badge_review))
             }
@@ -214,7 +218,7 @@ fun CommentDetailSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (comment.source == CommentSource.TRAKT) {
+                    if (comment.source == CommentSource.TRAKT || comment.source == CommentSource.WETRAKR) {
                         Text(
                             text = stringResource(Res.string.detail_comments_likes, comment.likes),
                             style = MaterialTheme.typography.labelMedium,
@@ -229,7 +233,19 @@ fun CommentDetailSheet(
                         )
                     }
                 }
-                CommentSourceBadge(source = comment.source)
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    CommentSourceBadge(source = comment.source, sourceOrigin = comment.sourceOrigin)
+                    if (comment.source == CommentSource.WETRAKR && !comment.sourceUrl.isNullOrBlank()) {
+                        val originName = weTrakrSourceDisplayName(comment.sourceOrigin)
+                        val credit = if (originName == "WeTrakr") "View on WeTrakr" else "$originName review from WeTrakr"
+                        Text(
+                            text = credit,
+                            style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.Underline),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                            modifier = Modifier.clickable { runCatching { uriHandler.openUri(comment.sourceUrl) } },
+                        )
+                    }
+                }
             }
         }
     }

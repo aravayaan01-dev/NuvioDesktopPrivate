@@ -233,6 +233,14 @@ internal class WeTrakrApiClient(
         return results
     }
 
+    suspend fun getOptionalAuth(
+        path: String,
+        query: List<Pair<String, String>> = emptyList(),
+    ): WeTrakrResponse {
+        val token = store.accessToken()?.takeIf { !store.needsRefresh() }
+        return send(HttpMethod.Get, path, query, body = null, token = token)
+    }
+
     suspend fun get(
         scope: WeTrakrAuthScope,
         path: String,

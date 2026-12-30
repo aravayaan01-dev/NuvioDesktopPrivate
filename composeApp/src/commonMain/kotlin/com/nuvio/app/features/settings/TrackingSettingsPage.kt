@@ -310,8 +310,7 @@ private fun TrackingDataSources(
             value = desktopLibrarySourceChoiceLabel(
                 DesktopLibrarySourceChoice(
                     mode = effectiveLibrarySource,
-                    includeNuvioLibrary = includeNuvioLibraryWithTracker &&
-                        effectiveLibrarySource != LibrarySourceMode.LOCAL,
+                    includeNuvioLibrary = false,
                 ),
             ),
             supportingMessage = libraryFallback,
@@ -391,11 +390,7 @@ private fun TrackingDataSources(
             isTablet = isTablet,
             title = stringResource(Res.string.trakt_library_source_dialog_title),
             subtitle = stringResource(Res.string.trakt_library_source_dialog_subtitle),
-            selectedValue = if (effectiveLibrarySource == LibrarySourceMode.LOCAL) {
-                DesktopLibrarySourceChoice(LibrarySourceMode.LOCAL, includeNuvioLibrary = false)
-            } else {
-                DesktopLibrarySourceChoice(effectiveLibrarySource, includeNuvioLibraryWithTracker)
-            },
+            selectedValue = DesktopLibrarySourceChoice(effectiveLibrarySource, includeNuvioLibrary = false),
             options = librarySourceChoiceOptions(traktConnected, simklConnected, mdblistConnected, wetrakrConnected),
             onSelected = { choice ->
                 TrackingSettingsRepository.setLibrarySourceMode(choice.mode)
@@ -453,9 +448,9 @@ private fun TrackingCustomKeysSection(
         CustomTrackingKeys.ensureLoaded()
         CustomTrackingKeys.publicTraktCommentsEnabled
     }.collectAsStateWithLifecycle()
-    val tmdbReviewsEnabled by remember {
+    val wetrakrCommentsEnabled by remember {
         CustomTrackingKeys.ensureLoaded()
-        CustomTrackingKeys.tmdbReviewsEnabled
+        CustomTrackingKeys.wetrakrCommentsEnabled
     }.collectAsStateWithLifecycle()
     val customTraktClientId by remember {
         CustomTrackingKeys.ensureLoaded()
@@ -474,12 +469,12 @@ private fun TrackingCustomKeysSection(
         )
         SettingsGroupDivider(isTablet = isTablet)
         SettingsSwitchRow(
-            title = "TMDB reviews",
-            description = "Show TMDB reviews alongside Trakt comments (header stays just Comments).",
-            checked = tmdbReviewsEnabled,
+            title = "WeTrakr comments",
+            description = "Show WeTrakr comments (including imported Letterboxd, TV Time, and Trakt comments) on Details pages with spoiler warnings.",
+            checked = wetrakrCommentsEnabled,
             enabled = true,
             isTablet = isTablet,
-            onCheckedChange = CustomTrackingKeys::setTmdbReviewsEnabled,
+            onCheckedChange = CustomTrackingKeys::setWetrakrCommentsEnabled,
         )
         SettingsGroupDivider(isTablet = isTablet)
         TrackingPreferenceActionRow(
@@ -724,29 +719,11 @@ private fun librarySourceChoiceOptions(
         )
         add(
             TrackingPickerOption(
-                value = DesktopLibrarySourceChoice(LibrarySourceMode.TRAKT, includeNuvioLibrary = true),
-                title = "$nuvioLabel + ${stringResource(Res.string.trakt_library_source_trakt)}",
-                description = "Show both your Nuvio Library and Trakt lists together.",
-                enabled = traktAvailable,
-                unavailableReason = trackingUnavailableReason(TrackingBrand.TRAKT, traktAvailable),
-            ),
-        )
-        add(
-            TrackingPickerOption(
                 value = DesktopLibrarySourceChoice(LibrarySourceMode.TRAKT, includeNuvioLibrary = false),
                 title = stringResource(Res.string.trakt_library_source_trakt),
                 description = stringResource(Res.string.settings_tracking_trakt_library_description),
                 enabled = traktAvailable,
                 unavailableReason = trackingUnavailableReason(TrackingBrand.TRAKT, traktAvailable),
-            ),
-        )
-        add(
-            TrackingPickerOption(
-                value = DesktopLibrarySourceChoice(LibrarySourceMode.SIMKL, includeNuvioLibrary = true),
-                title = "$nuvioLabel + ${stringResource(Res.string.tracking_source_simkl)}",
-                description = "Show both your Nuvio Library and SIMKL lists together.",
-                enabled = simklAvailable,
-                unavailableReason = trackingUnavailableReason(TrackingBrand.SIMKL, simklAvailable),
             ),
         )
         add(
@@ -760,29 +737,11 @@ private fun librarySourceChoiceOptions(
         )
         add(
             TrackingPickerOption(
-                value = DesktopLibrarySourceChoice(LibrarySourceMode.MDBLIST, includeNuvioLibrary = true),
-                title = "$nuvioLabel + ${stringResource(Res.string.tracking_source_mdblist)}",
-                description = "Show both your Nuvio Library and MDBList lists together.",
-                enabled = mdblistConnected,
-                unavailableReason = trackingUnavailableReason(TrackingBrand.MDBLIST, mdblistConnected),
-            ),
-        )
-        add(
-            TrackingPickerOption(
                 value = DesktopLibrarySourceChoice(LibrarySourceMode.MDBLIST, includeNuvioLibrary = false),
                 title = stringResource(Res.string.tracking_source_mdblist),
                 description = stringResource(Res.string.settings_mdblist_library_description),
                 enabled = mdblistConnected,
                 unavailableReason = trackingUnavailableReason(TrackingBrand.MDBLIST, mdblistConnected),
-            ),
-        )
-        add(
-            TrackingPickerOption(
-                value = DesktopLibrarySourceChoice(LibrarySourceMode.WETRAKR, includeNuvioLibrary = true),
-                title = "$nuvioLabel + ${stringResource(Res.string.tracking_source_wetrakr)}",
-                description = "Show both your Nuvio Library and WeTrakr lists together.",
-                enabled = wetrakrConnected,
-                unavailableReason = trackingUnavailableReason(TrackingBrand.WETRAKR, wetrakrConnected),
             ),
         )
         add(

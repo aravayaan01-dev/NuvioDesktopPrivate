@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 enum class CommentSource {
     TRAKT,
     TMDB,
+    WETRAKR,
 }
 
 data class TraktCommentReview(
@@ -21,6 +22,8 @@ data class TraktCommentReview(
     val createdAt: String? = null,
     val updatedAt: String? = null,
     val source: CommentSource = CommentSource.TRAKT,
+    val sourceOrigin: String? = null,
+    val sourceUrl: String? = null,
 ) {
     val hasSpoilerContent: Boolean get() = spoiler || containsInlineSpoilers
 }

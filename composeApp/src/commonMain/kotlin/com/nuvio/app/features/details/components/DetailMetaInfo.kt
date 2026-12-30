@@ -441,6 +441,14 @@ private val ratingVisuals = listOf(
         valueColor = Color(0xFFFFCC33),
         format = ::formatWhole,
     ),
+    RatingVisuals(
+        source = "wetrakr",
+        displayName = "WeTrakr",
+        logo = Res.drawable.wetrakr_logo,
+        logoWidth = 26.dp,
+        valueColor = Color(0xFFFFE000),
+        format = ::formatOneDecimal,
+    ),
 )
 
 private val ratingVisualsBySource by lazy {

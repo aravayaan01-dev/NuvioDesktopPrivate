@@ -422,7 +422,13 @@ fun MetaDetailsScreen(
     } else {
         publicTraktCommentsEnabled && hasTraktClientId
     }
-    val canReadComments = canReadTraktComments || (tmdbReviewsEnabled && hasTmdbApiKey)
+    val wetrakrCommentsEnabled by remember {
+        com.nuvio.app.features.tracking.CustomTrackingKeys.ensureLoaded()
+        com.nuvio.app.features.tracking.CustomTrackingKeys.wetrakrCommentsEnabled
+    }.collectAsStateWithLifecycle()
+    val canReadComments = canReadTraktComments ||
+        (tmdbReviewsEnabled && hasTmdbApiKey) ||
+        (wetrakrCommentsEnabled && com.nuvio.app.features.wetrakr.WeTrakrCommunityRepository.isConfigured())
     val shouldShowComments = canReadComments &&
         displayedMeta != null &&
         (displayedMeta.type.equals("movie", ignoreCase = true) || displayedMeta.type.isEpisodicType(includeAnime = false))

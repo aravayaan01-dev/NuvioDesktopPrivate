@@ -19,9 +19,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.tmdb.TmdbSettings
 import com.nuvio.app.features.tmdb.TmdbSettingsRepository
 import com.nuvio.app.features.tmdb.normalizeLanguage
+import com.nuvio.app.features.tracking.CustomTrackingKeys
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.action_save
 import nuvio.composeapp.generated.resources.settings_tmdb_api_key_label
@@ -207,6 +209,19 @@ internal fun LazyListScope.tmdbSettingsContent(
                     checked = settings.useCollections,
                     enabled = enrichmentControlsEnabled,
                     onCheckedChange = TmdbSettingsRepository::setUseCollections,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                val tmdbReviewsEnabled by androidx.compose.runtime.remember {
+                    CustomTrackingKeys.ensureLoaded()
+                    CustomTrackingKeys.tmdbReviewsEnabled
+                }.collectAsStateWithLifecycle()
+                TmdbToggleRow(
+                    isTablet = isTablet,
+                    title = "TMDB Reviews",
+                    description = "Show TMDB reviews in the Comments section on Details pages.",
+                    checked = tmdbReviewsEnabled,
+                    enabled = true,
+                    onCheckedChange = CustomTrackingKeys::setTmdbReviewsEnabled,
                 )
             }
         }

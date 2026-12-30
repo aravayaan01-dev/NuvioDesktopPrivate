@@ -11,4 +11,6 @@ internal actual object CustomTrackingKeysStorage {
     actual fun saveIncludeNuvioLibraryWithTracker(enabled: Boolean) = Unit
     actual fun loadTmdbReviewsEnabled(): Boolean? = null
     actual fun saveTmdbReviewsEnabled(enabled: Boolean) = Unit
+    actual fun loadWetrakrCommentsEnabled(): Boolean? = null
+    actual fun saveWetrakrCommentsEnabled(enabled: Boolean) = Unit
 }

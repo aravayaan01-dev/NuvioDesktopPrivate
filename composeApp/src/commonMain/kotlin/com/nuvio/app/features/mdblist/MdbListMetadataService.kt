@@ -1,6 +1,8 @@
 package com.nuvio.app.features.mdblist
 
 import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.features.details.MetaExternalRating
+import com.nuvio.app.features.wetrakr.WeTrakrCommunityRepository
 
 object MdbListMetadataService {
     const val PROVIDER_IMDB = "imdb"
@@ -42,15 +44,18 @@ object MdbListMetadataService {
         fallbackItemId: String,
         settings: MdbListSettings,
     ): MetaDetails {
+        val weTrakrScore = runCatching { WeTrakrCommunityRepository.getCommunityRating(meta) }.getOrNull()
+        val weTrakrRating = weTrakrScore?.let { MetaExternalRating(source = "wetrakr", value = it) }
+
         if (!shouldFetchForMeta(meta, fallbackItemId, settings)) {
-            return meta.copy(externalRatings = emptyList())
+            return meta.copy(externalRatings = listOfNotNull(weTrakrRating))
         }
-        val credential = settings.credential ?: return meta.copy(externalRatings = emptyList())
+        val credential = settings.credential ?: return meta.copy(externalRatings = listOfNotNull(weTrakrRating))
 
         val imdbId = extractImdbId(meta.id)
             ?: extractImdbId(fallbackItemId)
             ?: extractImdbId(meta.imdbId)
-            ?: return meta.copy(externalRatings = emptyList())
+            ?: return meta.copy(externalRatings = listOfNotNull(weTrakrRating))
         val mediaType = toMdbListMediaType(meta.type)
         val enabledProviders = settings.enabledProvidersInPriorityOrder()
 
@@ -61,7 +66,12 @@ object MdbListMetadataService {
             providers = enabledProviders,
         )
 
-        return meta.copy(externalRatings = ratings)
+        val merged = if (weTrakrRating != null && ratings.none { it.source == "wetrakr" }) {
+            ratings + weTrakrRating
+        } else {
+            ratings
+        }
+        return meta.copy(externalRatings = merged)
     }
 
     fun clearCache() {

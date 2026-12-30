@@ -17,6 +17,8 @@ internal expect object CustomTrackingKeysStorage {
     fun saveIncludeNuvioLibraryWithTracker(enabled: Boolean)
     fun loadTmdbReviewsEnabled(): Boolean?
     fun saveTmdbReviewsEnabled(enabled: Boolean)
+    fun loadWetrakrCommentsEnabled(): Boolean?
+    fun saveWetrakrCommentsEnabled(enabled: Boolean)
 }
 
 /**
@@ -41,6 +43,9 @@ internal object CustomTrackingKeys {
     private val _tmdbReviewsEnabled = MutableStateFlow(true)
     val tmdbReviewsEnabled: StateFlow<Boolean> = _tmdbReviewsEnabled.asStateFlow()
 
+    private val _wetrakrCommentsEnabled = MutableStateFlow(true)
+    val wetrakrCommentsEnabled: StateFlow<Boolean> = _wetrakrCommentsEnabled.asStateFlow()
+
     private var loaded = false
 
     fun ensureLoaded() {
@@ -53,10 +58,11 @@ internal object CustomTrackingKeys {
                 CustomTrackingKeysStorage.loadCustomTraktClientId().orEmpty().trim()
             _customSimklClientId.value =
                 CustomTrackingKeysStorage.loadCustomSimklClientId().orEmpty().trim()
-            _includeNuvioLibraryWithTracker.value =
-                CustomTrackingKeysStorage.loadIncludeNuvioLibraryWithTracker() ?: false
+            _includeNuvioLibraryWithTracker.value = false
             _tmdbReviewsEnabled.value =
                 CustomTrackingKeysStorage.loadTmdbReviewsEnabled() ?: true
+            _wetrakrCommentsEnabled.value =
+                CustomTrackingKeysStorage.loadWetrakrCommentsEnabled() ?: true
         }
     }
 
@@ -100,5 +106,11 @@ internal object CustomTrackingKeys {
         ensureLoaded()
         runCatching { CustomTrackingKeysStorage.saveTmdbReviewsEnabled(enabled) }
         _tmdbReviewsEnabled.value = enabled
+    }
+
+    fun setWetrakrCommentsEnabled(enabled: Boolean) {
+        ensureLoaded()
+        runCatching { CustomTrackingKeysStorage.saveWetrakrCommentsEnabled(enabled) }
+        _wetrakrCommentsEnabled.value = enabled
     }
 }

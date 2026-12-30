@@ -8,6 +8,7 @@ private const val customTraktClientIdKey = "custom_trakt_client_id"
 private const val customSimklClientIdKey = "custom_simkl_client_id"
 private const val includeNuvioLibraryKey = "include_nuvio_library_with_tracker"
 private const val tmdbReviewsEnabledKey = "tmdb_reviews_enabled"
+private const val wetrakrCommentsEnabledKey = "wetrakr_comments_enabled"
 
 internal actual object CustomTrackingKeysStorage {
     private val store = DesktopStorage.store(trackingKeysStoreName)
@@ -45,5 +46,12 @@ internal actual object CustomTrackingKeysStorage {
 
     actual fun saveTmdbReviewsEnabled(enabled: Boolean) {
         store.putBoolean(tmdbReviewsEnabledKey, enabled)
+    }
+
+    actual fun loadWetrakrCommentsEnabled(): Boolean? =
+        store.getBoolean(wetrakrCommentsEnabledKey)
+
+    actual fun saveWetrakrCommentsEnabled(enabled: Boolean) {
+        store.putBoolean(wetrakrCommentsEnabledKey, enabled)
     }
 }

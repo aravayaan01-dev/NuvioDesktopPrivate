@@ -55,6 +55,7 @@ import com.nuvio.app.features.details.MetaVideo
 import com.nuvio.app.features.tracking.CustomTrackingKeys
 import com.nuvio.app.features.trakt.CommentSource
 import com.nuvio.app.features.trakt.TraktCommentReview
+import com.nuvio.app.features.wetrakr.weTrakrSourceDisplayName
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import nuvio.composeapp.generated.resources.*
@@ -199,6 +200,10 @@ private fun CommentsHeader(
         CustomTrackingKeys.ensureLoaded()
         CustomTrackingKeys.tmdbReviewsEnabled
     }.collectAsStateWithLifecycle()
+    val wetrakrCommentsEnabled by remember {
+        CustomTrackingKeys.ensureLoaded()
+        CustomTrackingKeys.wetrakrCommentsEnabled
+    }.collectAsStateWithLifecycle()
     var episodeMenuExpanded by remember { mutableStateOf(false) }
 
     BoxWithConstraints {
@@ -277,10 +282,22 @@ private fun CommentsHeader(
             }
 
             val subtitle = when {
-                commentsMode == CommentsMode.EPISODE && selectedEpisode != null ->
-                    "Trakt reviews for S${selectedEpisode.season ?: 0}E${selectedEpisode.episode ?: 0}"
-                tmdbReviewsEnabled -> "Reviews from Trakt and TMDB"
-                else -> "Reviews from Trakt"
+                commentsMode == CommentsMode.EPISODE && selectedEpisode != null -> {
+                    val label = if (wetrakrCommentsEnabled) "Trakt & WeTrakr" else "Trakt"
+                    "$label reviews for S${selectedEpisode.season ?: 0}E${selectedEpisode.episode ?: 0}"
+                }
+                else -> {
+                    val sources = buildList {
+                        add("Trakt")
+                        if (tmdbReviewsEnabled) add("TMDB")
+                        if (wetrakrCommentsEnabled) add("WeTrakr")
+                    }
+                    when (sources.size) {
+                        1 -> "Reviews from Trakt"
+                        2 -> "Reviews from ${sources[0]} and ${sources[1]}"
+                        else -> "Reviews from ${sources.dropLast(1).joinToString(", ")}, and ${sources.last()}"
+                    }
+                }
             }
             Text(
                 text = subtitle,
@@ -378,7 +395,7 @@ private fun CommentCard(
                     fontWeight = FontWeight.SemiBold,
                 )
 
-                if (review.review) {
+                if (review.review && review.source != CommentSource.TMDB) {
                     CommentChip(text = stringResource(Res.string.detail_comments_badge_review))
                 }
 
@@ -412,7 +429,7 @@ private fun CommentCard(
                                 maxLines = 1,
                             )
                         }
-                        if (review.source == CommentSource.TRAKT) {
+                        if (review.source == CommentSource.TRAKT || review.source == CommentSource.WETRAKR) {
                             Text(
                                 text = stringResource(Res.string.detail_comments_likes, review.likes),
                                 style = MaterialTheme.typography.labelMedium,
@@ -422,7 +439,7 @@ private fun CommentCard(
                             )
                         }
                     }
-                    CommentSourceBadge(source = review.source)
+                    CommentSourceBadge(source = review.source, sourceOrigin = review.sourceOrigin)
                 }
             }
         }
@@ -430,20 +447,39 @@ private fun CommentCard(
 }
 
 @Composable
-internal fun CommentSourceBadge(source: CommentSource) {
-    val isTmdb = source == CommentSource.TMDB
+internal fun CommentSourceBadge(
+    source: CommentSource,
+    sourceOrigin: String? = null,
+) {
+    val drawable = when (source) {
+        CommentSource.TMDB -> Res.drawable.rating_tmdb_small
+        CommentSource.WETRAKR -> Res.drawable.wetrakr_logo
+        CommentSource.TRAKT -> Res.drawable.rating_trakt
+    }
+    val label = when (source) {
+        CommentSource.TMDB -> "TMDB"
+        CommentSource.WETRAKR -> {
+            val originName = weTrakrSourceDisplayName(sourceOrigin)
+            if (originName == "WeTrakr") "WeTrakr" else "$originName · WeTrakr"
+        }
+        CommentSource.TRAKT -> "Trakt"
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Image(
-            painter = painterResource(if (isTmdb) Res.drawable.rating_tmdb_small else Res.drawable.rating_trakt),
-            contentDescription = if (isTmdb) "TMDB" else "Trakt",
-            modifier = Modifier.size(15.dp),
+            painter = painterResource(drawable),
+            contentDescription = label,
+            modifier = if (source == CommentSource.WETRAKR) {
+                Modifier.width(22.dp).height(14.dp)
+            } else {
+                Modifier.size(15.dp)
+            },
             contentScale = ContentScale.Fit,
         )
         Text(
-            text = if (isTmdb) "TMDB" else "Trakt",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
             maxLines = 1,
