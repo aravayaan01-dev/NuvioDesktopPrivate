@@ -181,7 +181,8 @@ private fun LazyItemScope.MdbListRatingProviderListEntry(
                 SettingsGroupDivider(isTablet = isTablet)
             }
             MdbListRatingProviderRow(
-                title = stringResource(providerLabelResource(providerId)),
+                title = providerLabel(providerId),
+                subtitle = providerSubtitle(providerId),
                 checked = checked,
                 enabled = controlsEnabled,
                 isTablet = isTablet,
@@ -197,6 +198,7 @@ private fun LazyItemScope.MdbListRatingProviderListEntry(
 @Composable
 private fun MdbListRatingProviderRow(
     title: String,
+    subtitle: String? = null,
     checked: Boolean,
     enabled: Boolean,
     isTablet: Boolean,
@@ -216,19 +218,31 @@ private fun MdbListRatingProviderRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = tokens.colors.textPrimary,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .padding(end = 12.dp)
                 .widthIn(max = if (isTablet) 560.dp else Dp.Unspecified)
                 .alpha(contentAlpha),
-        )
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = tokens.colors.textPrimary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -265,6 +279,17 @@ private fun MdbListRatingProviderRow(
             }
         }
     }
+}
+
+@Composable
+private fun providerLabel(providerId: String): String = when (providerId) {
+    MdbListMetadataService.PROVIDER_WETRAKR -> "WeTrakr"
+    else -> stringResource(providerLabelResource(providerId))
+}
+
+private fun providerSubtitle(providerId: String): String? = when (providerId) {
+    MdbListMetadataService.PROVIDER_WETRAKR -> "From WeTrakr integration"
+    else -> null
 }
 
 private fun providerLabelResource(providerId: String): StringResource = when (providerId) {

@@ -29,6 +29,7 @@ object MdbListSettingsRepository {
     private var useLetterboxd = true
     private var useAudience = true
     private var useMal = true
+    private var useWeTrakr = true
     private var showOnHero = false
     private var ratingOrder: List<String> = MdbListMetadataService.PROVIDER_PRIORITY_ORDER
 
@@ -133,6 +134,10 @@ object MdbListSettingsRepository {
                 useMal = value
                 MdbListSettingsStorage.saveUseMal(value)
             } else return
+            MdbListMetadataService.PROVIDER_WETRAKR -> if (useWeTrakr != value) {
+                useWeTrakr = value
+                MdbListSettingsStorage.saveUseWeTrakr(value)
+            } else return
             else -> return
         }
         publish()
@@ -151,6 +156,7 @@ object MdbListSettingsRepository {
         useLetterboxd = MdbListSettingsStorage.loadUseLetterboxd() ?: true
         useAudience = MdbListSettingsStorage.loadUseAudience() ?: true
         useMal = MdbListSettingsStorage.loadUseMal() ?: true
+        useWeTrakr = MdbListSettingsStorage.loadUseWeTrakr() ?: true
         showOnHero = MdbListSettingsStorage.loadShowOnHero() ?: false
         ratingOrder = parseMdbListRatingOrder(MdbListSettingsStorage.loadRatingOrder())
         publish()
@@ -168,6 +174,7 @@ object MdbListSettingsRepository {
             useLetterboxd = useLetterboxd,
             useAudience = useAudience,
             useMal = useMal,
+            useWeTrakr = useWeTrakr,
             showOnHero = showOnHero,
             ratingOrder = ratingOrder,
         )

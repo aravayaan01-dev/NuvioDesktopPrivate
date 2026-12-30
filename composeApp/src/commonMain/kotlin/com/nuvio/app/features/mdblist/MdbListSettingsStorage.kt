@@ -23,6 +23,8 @@ internal expect object MdbListSettingsStorage {
     fun saveUseAudience(enabled: Boolean)
     fun loadUseMal(): Boolean?
     fun saveUseMal(enabled: Boolean)
+    fun loadUseWeTrakr(): Boolean?
+    fun saveUseWeTrakr(enabled: Boolean)
     fun loadShowOnHero(): Boolean?
     fun saveShowOnHero(enabled: Boolean)
     fun loadRatingOrder(): String?

@@ -21,6 +21,7 @@ internal actual object MdbListSettingsStorage {
     private const val useLetterboxdKey = "mdblist_use_letterboxd"
     private const val useAudienceKey = "mdblist_use_audience"
     private const val useMalKey = "mdblist_use_mal"
+    private const val useWeTrakrKey = "mdblist_use_wetrakr"
     private const val showOnHeroKey = "mdblist_show_on_hero"
     private const val ratingOrderKey = "mdblist_rating_order"
     private val syncKeys = listOf(
@@ -34,6 +35,7 @@ internal actual object MdbListSettingsStorage {
         useLetterboxdKey,
         useAudienceKey,
         useMalKey,
+        useWeTrakrKey,
         showOnHeroKey,
         ratingOrderKey,
     )
@@ -59,6 +61,8 @@ internal actual object MdbListSettingsStorage {
     actual fun saveUseAudience(enabled: Boolean) = saveBoolean(useAudienceKey, enabled)
     actual fun loadUseMal(): Boolean? = loadBoolean(useMalKey)
     actual fun saveUseMal(enabled: Boolean) = saveBoolean(useMalKey, enabled)
+    actual fun loadUseWeTrakr(): Boolean? = loadBoolean(useWeTrakrKey)
+    actual fun saveUseWeTrakr(enabled: Boolean) = saveBoolean(useWeTrakrKey, enabled)
     actual fun loadShowOnHero(): Boolean? = loadBoolean(showOnHeroKey)
     actual fun saveShowOnHero(enabled: Boolean) = saveBoolean(showOnHeroKey, enabled)
     actual fun loadRatingOrder(): String? = loadString(ratingOrderKey)
@@ -80,6 +84,7 @@ internal actual object MdbListSettingsStorage {
         loadUseLetterboxd()?.let { put(useLetterboxdKey, encodeSyncBoolean(it)) }
         loadUseAudience()?.let { put(useAudienceKey, encodeSyncBoolean(it)) }
         loadUseMal()?.let { put(useMalKey, encodeSyncBoolean(it)) }
+        loadUseWeTrakr()?.let { put(useWeTrakrKey, encodeSyncBoolean(it)) }
         loadShowOnHero()?.let { put(showOnHeroKey, encodeSyncBoolean(it)) }
         loadRatingOrder()?.let { put(ratingOrderKey, encodeSyncString(it)) }
     }
@@ -96,6 +101,7 @@ internal actual object MdbListSettingsStorage {
         payload.decodeSyncBoolean(useLetterboxdKey)?.let(::saveUseLetterboxd)
         payload.decodeSyncBoolean(useAudienceKey)?.let(::saveUseAudience)
         payload.decodeSyncBoolean(useMalKey)?.let(::saveUseMal)
+        payload.decodeSyncBoolean(useWeTrakrKey)?.let(::saveUseWeTrakr)
         payload.decodeSyncBoolean(showOnHeroKey)?.let(::saveShowOnHero)
         payload.decodeSyncString(ratingOrderKey)?.let(::saveRatingOrder)
     }

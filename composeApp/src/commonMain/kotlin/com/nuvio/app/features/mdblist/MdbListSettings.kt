@@ -13,6 +13,7 @@ data class MdbListSettings(
     val useLetterboxd: Boolean = true,
     val useAudience: Boolean = true,
     val useMal: Boolean = true,
+    val useWeTrakr: Boolean = true,
     val showOnHero: Boolean = false,
     val ratingOrder: List<String> = MdbListMetadataService.PROVIDER_PRIORITY_ORDER,
     val accountScope: MdbListAuthScope? = null,
@@ -44,11 +45,15 @@ data class MdbListSettings(
             MdbListMetadataService.PROVIDER_LETTERBOXD -> useLetterboxd
             MdbListMetadataService.PROVIDER_AUDIENCE -> useAudience
             MdbListMetadataService.PROVIDER_MAL -> useMal
+            MdbListMetadataService.PROVIDER_WETRAKR -> useWeTrakr
             else -> false
         }
 
     fun enabledProvidersInPriorityOrder(): List<String> =
         normalizeMdbListRatingOrder(ratingOrder).filter(::isProviderEnabled)
+
+    fun enabledMdbListApiProviders(): List<String> =
+        enabledProvidersInPriorityOrder().filterNot { it == MdbListMetadataService.PROVIDER_WETRAKR }
 }
 
 fun normalizeMdbListRatingOrder(order: List<String>): List<String> {

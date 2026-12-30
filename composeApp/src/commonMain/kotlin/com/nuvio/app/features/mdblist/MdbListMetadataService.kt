@@ -13,6 +13,7 @@ object MdbListMetadataService {
     const val PROVIDER_LETTERBOXD = "letterboxd"
     const val PROVIDER_AUDIENCE = "audience"
     const val PROVIDER_MAL = "mal"
+    const val PROVIDER_WETRAKR = "wetrakr"
 
     val PROVIDER_PRIORITY_ORDER = listOf(
         PROVIDER_IMDB,
@@ -23,6 +24,7 @@ object MdbListMetadataService {
         PROVIDER_LETTERBOXD,
         PROVIDER_AUDIENCE,
         PROVIDER_MAL,
+        PROVIDER_WETRAKR,
     )
 
     private val ratingsRepository = lazy { MdbListRatingsRepository(MdbListTracker.ratings) }
@@ -35,7 +37,7 @@ object MdbListMetadataService {
         settings: MdbListSettings,
     ): Boolean {
         if (!settings.isActive) return false
-        if (settings.enabledProvidersInPriorityOrder().isEmpty()) return false
+        if (settings.enabledMdbListApiProviders().isEmpty()) return false
         return extractImdbId(meta.id) != null || extractImdbId(fallbackItemId) != null || extractImdbId(meta.imdbId) != null
     }
 
@@ -44,8 +46,12 @@ object MdbListMetadataService {
         fallbackItemId: String,
         settings: MdbListSettings,
     ): MetaDetails {
-        val weTrakrScore = runCatching { WeTrakrCommunityRepository.getCommunityRating(meta) }.getOrNull()
-        val weTrakrRating = weTrakrScore?.let { MetaExternalRating(source = "wetrakr", value = it) }
+        val weTrakrRating = if (settings.enabled && settings.useWeTrakr) {
+            runCatching { WeTrakrCommunityRepository.getCommunityRating(meta) }.getOrNull()
+                ?.let { MetaExternalRating(source = PROVIDER_WETRAKR, value = it) }
+        } else {
+            null
+        }
 
         if (!shouldFetchForMeta(meta, fallbackItemId, settings)) {
             return meta.copy(externalRatings = listOfNotNull(weTrakrRating))
@@ -57,7 +63,7 @@ object MdbListMetadataService {
             ?: extractImdbId(meta.imdbId)
             ?: return meta.copy(externalRatings = listOfNotNull(weTrakrRating))
         val mediaType = toMdbListMediaType(meta.type)
-        val enabledProviders = settings.enabledProvidersInPriorityOrder()
+        val enabledProviders = settings.enabledMdbListApiProviders()
 
         val ratings = repository.getRatings(
             imdbId = imdbId,
@@ -66,7 +72,7 @@ object MdbListMetadataService {
             providers = enabledProviders,
         )
 
-        val merged = if (weTrakrRating != null && ratings.none { it.source == "wetrakr" }) {
+        val merged = if (weTrakrRating != null && ratings.none { it.source == PROVIDER_WETRAKR }) {
             ratings + weTrakrRating
         } else {
             ratings
